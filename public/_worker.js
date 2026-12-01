@@ -472,6 +472,10 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
   }
   if(p==='/api/admin/orders'&&m==='GET'){const date=url.searchParams.get('date')||localParts().date,filter=url.searchParams.get('filter')||'all';const values=[];let sql='SELECT * FROM orders WHERE 1=1';if(date!=='all'){sql+=' AND pickup_date=?';values.push(date);}if(filter!=='all'){sql+=' AND status=?';values.push(filter);}sql+=' ORDER BY pickup_date DESC,pickup_time ASC,created_at ASC LIMIT 300';const rows=(await env.DB.prepare(sql).bind(...values).all()).results;return out({orders:rows.map(x=>orderView(x,true))});}
 
+  if(p==='/api/admin/order-detail'&&m==='GET'){
+    const id=text(url.searchParams.get('id'),30),o=await env.DB.prepare('SELECT * FROM orders WHERE public_id=?').bind(id).first();
+    return o?out({order:orderView(o,true)}):fail('Ordine non trovato',404);
+  }
   if(p==='/api/admin/print-queue'&&m==='GET'){
     try{await ensurePrintSchema(env.DB);}catch(e){console.error('print/schema',e);return fail('Archivio stampa D1 non disponibile.',503);}
     const rows=(await env.DB.prepare("SELECT j.id,j.order_id,j.revision,j.status,j.created_at,j.printed_at,o.status AS order_status,o.customer_name,o.pickup_date,o.pickup_time,o.items_json,o.total_cents FROM print_jobs j JOIN orders o ON o.public_id=j.order_id ORDER BY j.id DESC LIMIT 200").all()).results;
