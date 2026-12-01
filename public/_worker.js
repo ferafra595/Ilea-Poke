@@ -262,6 +262,7 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
     if(!slotAcceptable(await usedBowls(env.DB,d,t),qty,cap,grace,type))return fail('Poké richiesti superiori alla capacità dello slot',409);
     const r=await env.DB.prepare(`INSERT INTO orders(public_id,public_token,customer_name,phone,pickup_date,pickup_time,notes,items_json,total_cents,status,email_status,fulfillment_type,delivery_zone_id,delivery_address_json,delivery_fee_cents) SELECT ?,?,?,?,?,?,?,?,?,'accepted','manual',?,?,?,? WHERE ${BOWL_SUM} < ? AND ${BOWL_SUM} + ? <= ?`).bind(id,crypto.randomUUID()+crypto.randomUUID(),canonicalName,phone,d,t,notes,JSON.stringify(items),total+fee,type,zone?.id||null,address?JSON.stringify(address):null,fee,d,t,cap,d,t,qty,type==='delivery'?cap:cap+grace).run();
     if(!r.meta.changes)return fail('Lo slot ha raggiunto la capienza prevista',409);await saveRecoveryForOrder(env,phone);await event(env.DB,id,'created',null,'accepted');
+    try{if(s.print_queue_on_accept==='true')await queuePrint(env.DB,id);}catch(e){console.error('print/manual-order-queue',e);}
     return out({ok:true,id,total_cents:total+fee,fulfillment_type:type},201);
   }
   if(p==='/api/admin/delivery-zone'&&m==='POST'){
