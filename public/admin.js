@@ -173,14 +173,28 @@ async function markPayment(id){if(!confirm('Confermi di aver incassato il pagame
 async function markWhatsapp(id){
  const o=orders.find(x=>x.id===id);if(!o)return;
  const popup=window.open('about:blank','_blank');if(!popup){flash('Consenti i popup per aprire WhatsApp');return;}popup.opener=null;
+ let code='';
  try{
-  let code='';if(o.status!=='no_show'){
-   const recovery=await api('/api/admin/customer-recovery',{method:'POST',body:JSON.stringify({phone:o.phone,action:'get'})});code=recovery.code;
+  if(o.status!=='no_show'){
+   const recovery=await api('/api/admin/customer-recovery',{method:'POST',body:JSON.stringify({phone:o.phone,action:'get'})});
+   if(!recovery?.code)throw Error('Il server non ha restituito il codice personale. Controlla la scheda cliente.');
+   code=recovery.code;
   }
+  popup.location.replace(whatsappUrl(o,code));
+ }catch(e){
+  popup.close();flash('WhatsApp non preparato: '+e.message);
+  return;
+ }
+ // La registrazione di apertura non deve impedire di comunicare con il cliente.
+ // L'API traccia solo l'apertura: non certifica l'invio effettivo del messaggio.
+ try{
   await api('/api/admin/order-whatsapp',{method:'POST',body:JSON.stringify({id})});
   o.whatsapp_sent_at=new Date().toISOString();
-  popup.location.replace(whatsappUrl(o,code));flash('WhatsApp aperto con codice cliente: verifica e INVIA il messaggio.');renderOrders();
- }catch(e){popup.close();flash('Impossibile preparare WhatsApp: '+e.message);}
+  renderOrders();
+  flash('WhatsApp aperto con il codice personale. Verifica e premi INVIA.');
+ }catch(e){
+  flash('WhatsApp aperto: il tracciamento non è riuscito ('+e.message+'). Il messaggio va inviato manualmente.');
+ }
 }
 function printOrder(id){
  const o=orders.find(x=>x.id===id);if(!o)return;
