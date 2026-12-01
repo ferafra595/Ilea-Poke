@@ -108,7 +108,7 @@ function openManualOrder(preset=null){
   modal.querySelector('#manualPhone').value=String(preset.phone||'').replace(/\D/g,'').replace(/^39/,'');
   if(Array.isArray(preset.items))for(const it of preset.items){
    const selected=newPicks(false);for(const c of it.selections||[]){const category=cats.find(x=>x.id===c.id);if(!category)continue;for(const item of c.selected||[]){if(category.ingredients.some(i=>i.id===item.id&&i.available&&i.active))selected[c.id][item.id]=Number(item.quantity)||1;}}
-   const valid=cats.every(c=>{const n=Object.values(selected[c.id]).reduce((s,v)=>s+v,0);return c.selection_mode==='single'?n===1:c.selection_mode==='multi'?n>=Number(c.included_count||0):true;});
+   const valid=cats.every(c=>{const n=Object.values(selected[c.id]).reduce((s,v)=>s+v,0);return c.selection_mode==='single'?n===1:c.selection_mode==='multi'?true:true;});
    if(valid)cart.push({quantity:Math.max(1,Math.min(20,Number(it.quantity)||1)),picks:selected});
   }
  }
@@ -119,7 +119,7 @@ function openManualOrder(preset=null){
  function estimate(sel){let price=Number(cfg.settings.base_price_cents)||0;for(const c of cats){if(c.selection_mode==='sauce'){const n=Object.values(sel[c.id]||{}).reduce((x,v)=>x+Number(v),0);price+=Math.max(0,n-((sel[c.id]||{})['salsa-soia']>0?1:0))*50;continue;}const amount=Object.values(sel[c.id]||{}).reduce((x,n)=>x+Number(n),0);price+=Math.max(0,amount-Number(c.included_count||0))*Number(c.extra_cents||0);}return price;}
  function copyPicks(value){return Object.fromEntries(cats.map(c=>[c.id,{...(value[c.id]||{})}]));}
  function selectionPayload(value){return Object.fromEntries(cats.map(c=>[c.id,Object.entries(value[c.id]||{}).filter(([,n])=>Number(n)>0).map(([id,quantity])=>({id,quantity:Number(quantity)}))]));}
- function verifyCategory(c){const n=count(c);if(c.selection_mode==='single'&&n!==1)return 'Seleziona una base.';if(c.selection_mode==='multi'&&n<Number(c.included_count||0))return `Seleziona almeno ${c.included_count} porzioni nella categoria ${c.name}.`;return '';}
+ function verifyCategory(c){const n=count(c);if(c.selection_mode==='single'&&n!==1)return 'Seleziona una base.';return '';}
  function clearError(){inside('#manualError').textContent='';}
  function renderCart(){
   inside('#manualCartCount').textContent=String(cart.reduce((n,b)=>n+b.quantity,0));
