@@ -10,7 +10,7 @@ async function showApp(){await loadBootstrap();$('#login').classList.add('hidden
 function statusLabel(x){return {pending:'In attesa',accepted:'Confermato',preparing:'Confermato',ready:'Confermato',completed:'Consegnato',rejected:'Annullato',cancelled:'Annullato',no_show:'Non ritirato'}[x]||x;}
 function statusClass(x){return x==='pending'?'warn':x==='accepted'||x==='ready'||x==='completed'?'success':x==='rejected'||x==='cancelled'||x==='no_show'?'danger-tag':'';}
 function playAlert(){try{const ctx=new (window.AudioContext||window.webkitAudioContext)();const osc=ctx.createOscillator(),gain=ctx.createGain();osc.type='sine';osc.frequency.value=830;gain.gain.value=.09;osc.connect(gain);gain.connect(ctx.destination);osc.start();osc.stop(ctx.currentTime+.17);osc.onended=()=>ctx.close();}catch{}}
-async function fetchOrders(initial=false){if(refreshing)return;refreshing=true;try{const q=new URLSearchParams({date,filter});const data=await api('/api/admin/orders?'+q);const pendingList=await api('/api/admin/orders?date=all&filter=pending');const newPending=pendingList.orders.filter(o=>!lastIds.has(o.id));if(initial){initialized=true;}else if(initialized&&newPending.length){playAlert();flash(`🔔 ${newPending.length} nuovo/i ordine/i!`);}pendingList.orders.forEach(o=>lastIds.add(o.id));orders=data.orders;if(section==='orders')renderOrders();}catch(e){flash(e.message);}finally{refreshing=false;}}
+async function fetchOrders(initial=false){if(refreshing)return;refreshing=true;try{const q=new URLSearchParams({date,filter});const data=await api('/api/admin/orders?'+q);const pendingList=await api('/api/admin/orders?date=all&filter=pending');const newPending=pendingList.orders.filter(o=>!lastIds.has(o.id));if(initial){initialized=true;}else if(initialized&&newPending.length){playAlert();flash(`🔔 ${newPending.length} nuovo/i ordine/i!`);if(typeof Notification!=='undefined'&&Notification.permission==='granted'){try{new Notification('Ilèa Resort: nuovi ordini',{body:`${newPending.length} richieste da confermare nel gestionale.`});}catch{}}}pendingList.orders.forEach(o=>lastIds.add(o.id));document.title=(pendingList.orders.length?`(${pendingList.orders.length}) `:'')+'Ilèa Resort · Control Center';orders=data.orders;if(section==='orders')renderOrders();}catch(e){flash(e.message);}finally{refreshing=false;}}
 function ensurePrintNav(){
  const nav=$('#nav');if(!nav||nav.querySelector('[data-section="print"]'))return;
  const btn=document.createElement('button');btn.type='button';btn.dataset.section='print';btn.textContent='🖨️ Centro stampa';
@@ -86,13 +86,26 @@ async function loadOperationalDashboard(){
   const data=await api('/api/admin/operations?date='+today);
   if(!host.isConnected)return;
   const late=data.overdue,cap=data.capacity;
+  let notices={};try{notices=await api('/api/admin/alerts');}catch(e){console.warn('Caricamento avvisi',e);}
+  const alertLines=[];
+  if(notices.pending_older_than_8_min)alertLines.push(`⏳ ${notices.pending_older_than_8_min} ordini in attesa di conferma da oltre 8 minuti`);
+  if(notices.uncommunicated_changes)alertLines.push(`✉️ ${notices.uncommunicated_changes} ordini modificati: verificare e comunicare le variazioni al cliente`);
+  if(data.overdue)alertLines.push(`⚠️ ${data.overdue} ordini oltre l’orario previsto`);
+  if(data.slots.some(x=>x.bowls>=cap))alertLines.push('📊 Una o più fasce hanno raggiunto la capienza dei Poké');
   const cards=[['Da confermare',data.pending,'⏳'],['Poké ancora da preparare',data.bowls,'🥣'],['Ritiri in sospeso',data.pickup.length,'🏠'],['Consegne da effettuare',data.delivery.length,'🛵'],['In ritardo',late,'⚠']];
   const renderAction=o=>`<div class="ops-next-item"><span class="ops-time">${esc(o.time)}</span><div><strong>${esc(o.customer_name)}</strong><small>${o.bowls} Poké · ${o.fulfillment_type==='delivery'?esc(o.delivery_address?.zone_name||'Domicilio'):'Ritiro'}${o.overdue?' · IN RITARDO':''}</small></div><span class="tag ${statusClass(o.status)}">${statusLabel(o.status)}</span></div>`;
-  host.innerHTML=`<div class="ops-main-kpis">${cards.map(([label,value,icon])=>`<div class="ops-live-card"><span>${icon} ${label}</span><strong>${value}</strong></div>`).join('')}</div>
+  host.innerHTML=`${alertLines.length?`<div class="ops-alerts" role="status"><h3>⚠️ Avvisi operativi</h3>${alertLines.map(line=>`<p>${esc(line)}</p>`).join('')}</div>`:''}<div class="ops-alert-toolbar"><span class="muted">Gli avvisi sono aggiornati mentre il gestionale è aperto.</span><button type="button" class="btn small outline" id="enableDesktopAlerts">🔔 Attiva notifiche browser</button></div><div class="ops-main-kpis">${cards.map(([label,value,icon])=>`<div class="ops-live-card"><span>${icon} ${label}</span><strong>${value}</strong></div>`).join('')}</div>
   <div class="ops-live-columns"><section class="admin-card"><div class="row between"><h3>Prossimi ritiri</h3><span class="tag">${data.pickup.length}</span></div>${data.pickup.length?data.pickup.slice(0,8).map(renderAction).join(''):'<p class="muted">Nessun ritiro aperto.</p>'}</section>
   <section class="admin-card"><div class="row between"><h3>Consegne da organizzare</h3><button class="btn small outline" id="openDeliveryNow">Vai ai giri →</button></div>${data.delivery.length?data.delivery.slice(0,8).map(renderAction).join(''):'<p class="muted">Nessuna consegna aperta.</p>'}</section></div>
   <section class="admin-card"><div class="row between"><h3>Carico cucina di oggi</h3><small class="muted">Massimo ${cap} Poké per fascia</small></div><div class="ops-slot-list">${data.slots.length?data.slots.map(s=>`<div class="ops-slot"><strong>${esc(s.time)}</strong><div class="ops-slot-track"><i style="width:${Math.min(100,100*s.bowls/cap)}%;background:${s.bowls>=cap?'#c28a4d':'#648469'}"></i></div><span>${s.bowls}/${cap}</span></div>`).join(''):'<p class="muted">Nessun Poké prenotato oggi.</p>'}</div></section>`;
   $('#openDeliveryNow')?.addEventListener('click',()=>navigate('delivery'));
+  const desktopBtn=$('#enableDesktopAlerts');
+  if(desktopBtn){
+    if(typeof Notification==='undefined'){desktopBtn.disabled=true;desktopBtn.textContent='Notifiche non supportate dal browser';}
+    else if(Notification.permission==='granted'){desktopBtn.textContent='✓ Notifiche browser attive';}
+    else if(Notification.permission==='denied'){desktopBtn.disabled=true;desktopBtn.textContent='Notifiche bloccate nelle impostazioni del browser';}
+    else desktopBtn.onclick=async()=>{try{const permission=await Notification.requestPermission();desktopBtn.textContent=permission==='granted'?'✓ Notifiche browser attive':'Notifiche non attivate';if(permission==='granted')flash('Avvisi del browser attivi mentre il gestionale resta aperto.');}catch(e){flash('Notifiche non disponibili: '+e.message);}};
+  }
  }catch(e){host.innerHTML='<div class="notice">Impossibile caricare la situazione operativa: '+esc(e.message)+'</div>';}
 }
 function openManualOrder(preset=null,editOrder=null){
