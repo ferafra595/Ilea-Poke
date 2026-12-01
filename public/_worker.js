@@ -269,18 +269,31 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
     const b=await body(req),phone=normalizePhone(b.phone),action=b.action==='rotate'?'rotate':'get';
     if(!phone)return fail('Numero WhatsApp non valido',400);
     const {key,local}=phoneVariants(phone);
-    try{await ensureRecoverySchema(env.DB);}catch{return fail('Impossibile inizializzare l’archivio codici cliente in D1.',503);}
-    if(!env.SESSION_SECRET||env.SESSION_SECRET.length<32)return fail('SESSION_SECRET non configurato correttamente per i codici cliente.',503);
-    const existingCustomer=await env.DB.prepare("SELECT public_id FROM orders WHERE REPLACE(REPLACE(REPLACE(phone,'+',''),' ',''),'-','') IN (?,?,?) LIMIT 1").bind(key,local,'00'+key).first();
-    if(!existingCustomer)return fail('Cliente senza ordini: codice non disponibile',404);
-    let rec=await env.DB.prepare('SELECT code_cipher FROM customer_recovery WHERE phone_key=?').bind(key).first();
+    if(!env.SESSION_SECRET||env.SESSION_SECRET.length<32)return fail('Codici cliente non disponibili: configura SESSION_SECRET di almeno 32 caratteri in Cloudflare Pages.',503);
+    // Ogni controllo restituisce un errore specifico all'operatore, senza esporre dati o chiavi.
+    try{await ensureRecoverySchema(env.DB);}catch(e){console.error('recovery/schema',e);return fail('REC-01: archivio codici D1 non disponibile. Controlla binding DB e migrazione V14 in Production.',503);}
+    let customer;
+    try{customer=await env.DB.prepare("SELECT public_id FROM orders WHERE REPLACE(REPLACE(REPLACE(phone,'+',''),' ',''),'-','') IN (?,?,?) LIMIT 1").bind(key,local,'00'+key).first();}
+    catch(e){console.error('recovery/customer-lookup',e);return fail('REC-02: errore nella ricerca del cliente in D1.',503);}
+    if(!customer)return fail('Cliente senza ordini associati al numero: codice non disponibile',404);
+    let rec;
+    try{rec=await env.DB.prepare('SELECT code_cipher FROM customer_recovery WHERE phone_key=?').bind(key).first();}
+    catch(e){console.error('recovery/code-lookup',e);return fail('REC-03: impossibile consultare i codici cliente. Verifica la struttura della tabella customer_recovery.',503);}
     if(!rec||action==='rotate'){
-      const code=recoveryCode(),cipher=await sealRecovery(code,env.SESSION_SECRET),digest=await recoveryDigest(key,code,env.SESSION_SECRET),signature=await sign(digest,env.SESSION_SECRET);
-      await env.DB.prepare("INSERT INTO customer_recovery(phone_key,code_hash,code_cipher) VALUES(?,?,?) ON CONFLICT(phone_key) DO UPDATE SET code_hash=excluded.code_hash,code_cipher=excluded.code_cipher,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')").bind(key,signature,cipher).run();
+      let code,cipher,signature;
+      try{
+        code=recoveryCode();
+        cipher=await sealRecovery(code,env.SESSION_SECRET);
+        const digest=await recoveryDigest(key,code,env.SESSION_SECRET);
+        signature=await sign(digest,env.SESSION_SECRET);
+      }catch(e){console.error('recovery/crypto-generate',e);return fail('REC-04: errore nella generazione sicura del codice cliente. Controlla SESSION_SECRET e i log Cloudflare.',503);}
+      try{
+        await env.DB.prepare("INSERT INTO customer_recovery(phone_key,code_hash,code_cipher) VALUES(?,?,?) ON CONFLICT(phone_key) DO UPDATE SET code_hash=excluded.code_hash,code_cipher=excluded.code_cipher,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')").bind(key,signature,cipher).run();
+      }catch(e){console.error('recovery/code-write',e);return fail('REC-05: salvataggio del codice non riuscito in D1. Verifica la struttura della tabella e il database Production.',503);}
       return out({phone:'+'+key,code,rotated:action==='rotate'});
     }
-    let code;try{code=await openRecovery(rec.code_cipher,env.SESSION_SECRET);}catch{return fail('Impossibile leggere il codice: verifica SESSION_SECRET oppure rigeneralo dalla scheda cliente.',409);}
-    return out({phone:'+'+key,code,rotated:false});
+    try{const code=await openRecovery(rec.code_cipher,env.SESSION_SECRET);return out({phone:'+'+key,code,rotated:false});}
+    catch(e){console.error('recovery/code-decrypt',e);return fail('REC-06: codice esistente non decifrabile. Rigeneralo in Clienti e verifica che SESSION_SECRET non sia stato modificato.',409);}
   }
   if(p==='/api/admin/customers'&&m==='GET'){
     const all=(await env.DB.prepare(`SELECT phone,customer_name,status,payment_status,total_cents,created_at,id FROM orders ORDER BY created_at ASC,id ASC LIMIT 10000`).all()).results;
