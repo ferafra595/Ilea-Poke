@@ -284,7 +284,8 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
     const local=key.startsWith('39')?key.slice(2):key;
     const rows=(await env.DB.prepare("SELECT * FROM orders WHERE REPLACE(REPLACE(REPLACE(phone,'+',''),' ',''),'-','') IN (?,?,?) ORDER BY created_at ASC,id ASC LIMIT 200").bind(key,local,'00'+key).all()).results;
     if(!rows.length)return fail('Nessun ordine associato al numero',404);
-    return out({phone:'+'+key,name:rows[0].customer_name,orders:rows.slice().reverse().map(o=>orderView(o,true)),partial:rows.length===200});
+    const recovery=await env.DB.prepare('SELECT phone_key FROM customer_recovery WHERE phone_key=?').bind(key).first();
+    return out({phone:'+'+key,name:rows[0].customer_name,orders:rows.slice().reverse().map(o=>orderView(o,true)),partial:rows.length===200,has_recovery_code:Boolean(recovery)});
   }
   if(p==='/api/admin/operations'&&m==='GET'){
     const date=text(url.searchParams.get('date')||localParts().date,10);
