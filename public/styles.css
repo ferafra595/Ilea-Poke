@@ -433,3 +433,31 @@ html,body{width:100%;max-width:100%;overflow-x:clip}
 .customer-code-reveal code{font-size:15px;font-weight:750;letter-spacing:.04em;color:#1f4630;overflow-wrap:anywhere;flex:1 1 190px}
 .customer-code-reveal button{flex:0 0 auto}
 @media(max-width:600px){.customer-code-reveal{flex-direction:column;align-items:stretch}.customer-code-reveal code{text-align:center}.customer-code-reveal button{width:100%}}
+
+
+/* V16: operazioni, stampa differita, checkout */
+.ops-alerts{border:1px solid #e6d3ad;border-left:5px solid #b8853a;background:#fff9ed;border-radius:16px;padding:17px 19px;margin:12px 0}
+.ops-alerts h3{margin:0 0 9px;color:#754d1d;font-size:18px}
+.ops-alerts p{margin:7px 0;color:#685233;font-size:14px;line-height:1.55}
+.ops-alert-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:10px 0 18px}
+.print-job{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:18px;padding:17px 0;border-bottom:1px solid #e6e9e3}
+.print-job:last-child{border-bottom:0}
+.print-job>.row{flex-wrap:wrap}
+.print-job .muted{margin:5px 0;display:block}
+.checkout-review{padding:18px;border:1px solid #d6e5d7;background:#f4f8f2;border-radius:17px;margin:7px 0 22px}
+.checkout-review .row{gap:9px}
+.checkout-review-items{padding:12px 0;margin-top:8px;border-top:1px solid #d6e5d7}
+.checkout-review-items .row{font-size:14px;padding:5px 0}
+.checkout-review-total{font-weight:800;font-size:21px;color:#204b33;margin:10px 0 6px}
+.checkout-review .muted{line-height:1.5}
+.ilea-manual-dialog .notice{margin:8px 0 15px}
+@media(max-width:600px){
+ .ops-alerts{padding:13px}
+ .ops-alert-toolbar{align-items:stretch}
+ .ops-alert-toolbar button{width:100%}
+ .print-job{align-items:flex-start;flex-direction:column}
+ .print-job .row,.print-job button{width:100%}
+ .checkout-review{padding:13px}
+ .checkout-review>.row{flex-wrap:wrap}
+ .checkout-review>.row button{width:100%}
+}
