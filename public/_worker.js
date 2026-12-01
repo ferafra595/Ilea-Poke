@@ -20,6 +20,35 @@ async function catalog(db,admin=false){const cats=(await db.prepare('SELECT * FR
 // Count physical Poké, not tickets. JSON1 is available in Cloudflare D1.
 const BOWL_SUM=`COALESCE((SELECT SUM(CAST(json_extract(j.value,'$.quantity') AS INTEGER)) FROM orders occupied, json_each(occupied.items_json) j WHERE occupied.pickup_date=? AND occupied.pickup_time=? AND occupied.status IN ('pending','accepted','preparing','ready')),0)`;
 function bowlCount(items){return items.reduce((total,it)=>total+it.quantity,0);}
+
+const BOWL_SUM_EXCL=`COALESCE((SELECT SUM(CAST(json_extract(j.value,'$.quantity') AS INTEGER)) FROM orders occupied,json_each(occupied.items_json) j WHERE occupied.pickup_date=? AND occupied.pickup_time=? AND occupied.status IN ('pending','accepted','preparing','ready') AND occupied.public_id<>?),0)`;
+function orderEditChanges(old,now){
+ const changes=[],cmp=(a,b)=>JSON.stringify(a)!==JSON.stringify(b);
+ const oldTime=old.pickup_date+' '+old.pickup_time,newTime=now.date+' '+now.time;
+ if(oldTime!==newTime)changes.push('Data / orario: '+oldTime+' → '+newTime);
+ if((old.fulfillment_type||'pickup')!==now.fulfillment_type)changes.push('Modalità: '+(old.fulfillment_type==='delivery'?'Domicilio':'Ritiro')+' → '+(now.fulfillment_type==='delivery'?'Domicilio':'Ritiro'));
+ if(old.customer_name!==now.name)changes.push('Nome cliente aggiornato');
+ if(old.phone!==now.phone)changes.push('Numero WhatsApp aggiornato');
+ if(cmp(parse(old.delivery_address_json,null),now.delivery_address))changes.push('Indirizzo di consegna modificato');
+ if((old.notes||'')!==now.notes)changes.push('Note dell’ordine aggiornate');
+ const prev=parse(old.items_json,[]),current=now.items;
+ for(let i=0;i<Math.max(prev.length,current.length);i++){
+  const a=prev[i],b=current[i];
+  if(!a){changes.push('Poké '+(i+1)+' aggiunto ('+b.quantity+' porzioni)');continue;}
+  if(!b){changes.push('Poké '+(i+1)+' rimosso');continue;}
+  if(a.quantity!==b.quantity)changes.push('Poké '+(i+1)+': quantità '+a.quantity+' → '+b.quantity);
+  const oldCats=new Map((a.selections||[]).map(x=>[x.id,x]));
+  for(const cat of b.selections||[]){
+   const left=oldCats.get(cat.id)?.selected||[],right=cat.selected||[];
+   const fmt=arr=>arr.map(x=>x.name+(x.quantity>1?' ×'+x.quantity:'')).join(', ')||'nessuno';
+   const sig=arr=>arr.map(x=>x.id+':'+x.quantity).sort().join('|');
+   if(sig(left)!==sig(right))changes.push('Poké '+(i+1)+' - '+cat.category+': '+fmt(left)+' → '+fmt(right));
+  }
+ }
+ if(Number(old.total_cents)!==now.total_cents)changes.push('Totale: '+(old.total_cents/100).toFixed(2)+' € → '+(now.total_cents/100).toFixed(2)+' €');
+ return changes;
+}
+
 function slotAcceptable(used,qty,cap,grace,type){return qty>0 && used<cap && (type==='delivery'?used+qty<=cap:used+qty<=cap+grace);}
 async function usedBowls(db,date,time,exclude=''){const row=await db.prepare(`SELECT COALESCE(SUM(CAST(json_extract(j.value,'$.quantity') AS INTEGER)),0) AS bowls FROM orders o,json_each(o.items_json) j WHERE o.pickup_date=? AND o.pickup_time=? AND o.status IN ('pending','accepted','preparing','ready') AND o.public_id<>?`).bind(date,time,exclude).first();return Number(row?.bowls||0);}
 function customerPhoneKey(v){let digits=String(v||'').replace(/\D/g,'');if(digits.startsWith('00'))digits=digits.slice(2);if(digits.length===10&&digits[0]==='3')digits='39'+digits;return digits.length>=9?digits:'';}
@@ -55,6 +84,27 @@ async function sealRecovery(code,secret){const iv=crypto.getRandomValues(new Uin
 function fromB64(s){const str=atob(s.replace(/-/g,'+').replace(/_/g,'/'));return Uint8Array.from(str,c=>c.charCodeAt(0));}
 async function openRecovery(cipher,secret){const [v,data]=String(cipher).split('.');const value=await crypto.subtle.decrypt({name:'AES-GCM',iv:fromB64(v)},await recoveryKey(secret),fromB64(data));return new TextDecoder().decode(value);}
 async function recoveryDigest(phone,code,secret){return hash('ilea-recovery-check-v1:'+phone+':'+tidyRecoveryCode(code)+':'+secret);}
+
+async function ensurePrintSchema(db){
+ await db.prepare(`CREATE TABLE IF NOT EXISTS print_jobs(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id TEXT NOT NULL,
+  revision TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'queued' CHECK(status IN ('queued','printed','cancelled')),
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  printed_at TEXT,
+  UNIQUE(order_id,revision)
+ )`).run();
+}
+async function queuePrint(db,id){
+ await ensurePrintSchema(db);
+ const o=await db.prepare("SELECT public_id,updated_at,status FROM orders WHERE public_id=?").bind(id).first();
+ if(!o||!['accepted','preparing','ready','completed'].includes(o.status))return false;
+ const r=await db.prepare('INSERT OR IGNORE INTO print_jobs(order_id,revision) VALUES(?,?)').bind(id,o.updated_at).run();
+ return Boolean(r.meta?.changes);
+}
+
 function phoneVariants(phone){const key=customerPhoneKey(phone);return {key,local:key.startsWith('39')?key.slice(2):key};}
 async function ensureCustomerRecovery(db,phone,secret){
  const key=customerPhoneKey(phone);
@@ -100,7 +150,7 @@ async function sessionOk(req,env){if(!env.SESSION_SECRET)return false;const raw=
 function cookie(value,req,age){const secure=new URL(req.url).protocol==='https:'?'; Secure':'';return `ilea_session=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${age}${secure}`;}
 async function body(req){const len=Number(req.headers.get('content-length')||0);if(len>30000)throw Error('Richiesta troppo grande');return await req.json();}
 function originOk(req,env){const origin=req.headers.get('origin');if(!origin)return true;return origin===new URL(req.url).origin || (!!env.APP_ORIGIN&&origin===env.APP_ORIGIN);}
-function orderView(o,includeContact=false){const r={id:o.public_id,status:o.status,date:o.pickup_date,time:o.pickup_time,items:parse(o.items_json,[]),total_cents:o.total_cents,created_at:o.created_at,whatsapp_sent_at:o.whatsapp_sent_at,payment_status:o.payment_status,fulfillment_type:o.fulfillment_type||'pickup',delivery_zone_id:o.delivery_zone_id||null,delivery_address:parse(o.delivery_address_json,null),delivery_fee_cents:Number(o.delivery_fee_cents||0),delivery_planned_time:o.delivery_planned_time||null,delivery_plan_confirmed_at:o.delivery_plan_confirmed_at||null};if(includeContact){r.customer_name=o.customer_name;r.phone=o.phone;r.notes=o.notes;r.admin_notes=o.admin_notes;r.email_status=o.email_status;}return r;}
+function orderView(o,includeContact=false){const r={id:o.public_id,status:o.status,date:o.pickup_date,time:o.pickup_time,items:parse(o.items_json,[]),total_cents:o.total_cents,created_at:o.created_at,whatsapp_sent_at:o.whatsapp_sent_at,payment_status:o.payment_status,fulfillment_type:o.fulfillment_type||'pickup',delivery_zone_id:o.delivery_zone_id||null,delivery_address:parse(o.delivery_address_json,null),delivery_fee_cents:Number(o.delivery_fee_cents||0),delivery_planned_time:o.delivery_planned_time||null,delivery_plan_confirmed_at:o.delivery_plan_confirmed_at||null,updated_at:o.updated_at||null};if(includeContact){r.customer_name=o.customer_name;r.phone=o.phone;r.notes=o.notes;r.admin_notes=o.admin_notes;r.email_status=o.email_status;}return r;}
 function computeItems(items,cats,s){if(!Array.isArray(items)||items.length<1||items.length>12)throw Error('Inserisci da 1 a 12 Poké');let total=0,count=0;const clean=[];
  for(const item of items){const qty=num(item.quantity,1,20,0);if(!qty)throw Error('Quantità non valida');const selections=item.selections;if(!selections||typeof selections!=='object'||Array.isArray(selections))throw Error('Composizione non valida');const result=[];let unit=num(s.base_price_cents,0,100000,1000);
  for(const cat of cats){const raw=selections[cat.id]||[];if(!Array.isArray(raw)||raw.length>100)throw Error('Selezioni non valide');const selected=[],seen=new Set();
@@ -220,6 +270,58 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
     try{if(id){const old=await env.DB.prepare('SELECT id FROM delivery_zones WHERE id=?').bind(id).first();if(!old)return fail('Zona non trovata',404);await env.DB.prepare('UPDATE delivery_zones SET name=?,postal_codes=?,fee_cents=?,active=?,sort_order=? WHERE id=?').bind(name,codes,fee,b.active===false?0:1,num(b.sort_order,0,999,Number((await env.DB.prepare('SELECT sort_order FROM delivery_zones WHERE id=?').bind(id).first()).sort_order)),id).run();}else{await env.DB.prepare('INSERT INTO delivery_zones(id,name,postal_codes,fee_cents,active,sort_order) VALUES(?,?,?,?,1,(SELECT COALESCE(MAX(sort_order),0)+1 FROM delivery_zones))').bind('dz-'+crypto.randomUUID().slice(0,12),name,codes,fee).run();}}catch(e){if(String(e).includes('UNIQUE'))return fail('Esiste già una zona con questo nome',409);throw e;}
     return out({ok:true,zones:await zones(env.DB,true)});
   }
+
+  if(p==='/api/admin/order-edit'&&m==='POST'){
+    const b=await body(req),id=text(b.id,30),revision=text(b.revision,40),s=await settings(env.DB);
+    const old=await env.DB.prepare('SELECT * FROM orders WHERE public_id=?').bind(id).first();
+    if(!old)return fail('Ordine non trovato',404);
+    if(!ACTIVE_STATUSES.includes(old.status))return fail('Gli ordini conclusi o annullati non sono modificabili',409);
+    if(!revision||revision!==old.updated_at)return fail('Ordine cambiato da un altro operatore: ricarica prima di modificare.',409);
+    const name=text(b.name,80),phone=normalizePhone(b.phone),date=text(b.date,10),time=text(b.time,5),notes=text(b.notes,400);
+    if(name.length<2||!phone)return fail('Inserisci nome e numero WhatsApp validi',400);
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(time))return fail('Data o orario non valido',400);
+    const sameSlot=date===old.pickup_date&&time===old.pickup_time;
+    if(!sameSlot){
+     if(date<localParts().date||date>nextDay(localParts().date,60))return fail('La data selezionata è fuori dall’intervallo consentito',409);
+     const allowed=await getSlots(env.DB,date,{...s,orders_enabled:'true'});
+     if(!allowed.some(x=>x.time===time))return fail('La fascia scelta è chiusa, già piena o non disponibile',409);
+    }
+    const {items,total}=computeItems(b.items,(await catalog(env.DB,true)).filter(x=>x.active),s);
+    const type=b.fulfillment_type==='delivery'?'delivery':'pickup';
+    let zone=null,address=null,fee=0;
+    if(type==='delivery'){
+     zone=await env.DB.prepare('SELECT * FROM delivery_zones WHERE id=? AND active=1').bind(text(b.delivery_zone_id,60)).first();
+     if(!zone)return fail('Zona di consegna non disponibile',409);
+     try{address=validateAddress(b.delivery_address,zone);}catch(e){return fail(e.message,400);}
+     fee=bowlCount(items)*200;
+    }
+    const qty=bowlCount(items),oldQty=bowlCount(parse(old.items_json,[])),cap=num(s.slot_capacity,1,500,20),grace=num(s.slot_pickup_grace_bowls,0,10,2);
+    const unchangedLoad=sameSlot&&qty<=oldQty&&type===(old.fulfillment_type||'pickup');
+    if(!unchangedLoad&&!slotAcceptable(await usedBowls(env.DB,date,time,id),qty,cap,grace,type))return fail('La fascia non contiene abbastanza posti Poké per questa modifica',409);
+    const updated={date,time,name,phone,notes,items,fulfillment_type:type,delivery_address:address,total_cents:total+fee};
+    const changes=orderEditChanges(old,updated);
+    if(!changes.length)return out({ok:true,unchanged:true,order:orderView(old,true)});
+    const stamp=utcNow();
+    const update=env.DB.prepare(`UPDATE orders SET customer_name=?,phone=?,pickup_date=?,pickup_time=?,notes=?,items_json=?,total_cents=?,fulfillment_type=?,delivery_zone_id=?,delivery_address_json=?,delivery_fee_cents=?,delivery_planned_time=NULL,delivery_plan_confirmed_at=NULL,updated_at=? WHERE public_id=? AND updated_at=? AND status IN ('pending','accepted','preparing','ready') AND (?=1 OR ( ${BOWL_SUM_EXCL} < ? AND ${BOWL_SUM_EXCL} + ? <= ? ))`).bind(name,phone,date,time,notes,JSON.stringify(items),total+fee,type,zone?.id||null,address?JSON.stringify(address):null,fee,stamp,id,revision,unchangedLoad?1:0,date,time,id,cap,date,time,id,qty,type==='delivery'?cap:cap+grace);
+    const audit=env.DB.prepare("INSERT INTO order_events(order_id,event_type,old_value,new_value) SELECT ?,'order_edited',?,? FROM orders WHERE public_id=? AND updated_at=?").bind(id,JSON.stringify({date:old.pickup_date,time:old.pickup_time,total_cents:old.total_cents,items:parse(old.items_json,[])}),JSON.stringify({changes,updated_at:stamp}),id,stamp);
+    const results=await env.DB.batch([update,audit]);
+    if(results[0].meta?.changes!==1)return fail('L’ordine o la disponibilità sono cambiati: aggiorna la pagina e riprova.',409);
+    if(phone!==old.phone)await saveRecoveryForOrder(env,phone);
+    try{if((await settings(env.DB)).print_queue_on_accept==='true'&&old.status!=='pending')await queuePrint(env.DB,id);}catch(e){console.error('print/edit-queue',e);}
+    return out({ok:true,changes,order:orderView(await env.DB.prepare('SELECT * FROM orders WHERE public_id=?').bind(id).first(),true)});
+  }
+  if(p==='/api/admin/order-changes'&&m==='GET'){
+    const id=text(url.searchParams.get('id'),30),o=await env.DB.prepare('SELECT whatsapp_sent_at FROM orders WHERE public_id=?').bind(id).first();
+    if(!o)return fail('Ordine non trovato',404);
+    const rows=(await env.DB.prepare("SELECT event_type,old_value,new_value,created_at FROM order_events WHERE order_id=? AND event_type IN ('order_edited','rescheduled','delivery_route_set') AND (? IS NULL OR created_at>=?) ORDER BY id ASC LIMIT 40").bind(id,o.whatsapp_sent_at,o.whatsapp_sent_at).all()).results;
+    const changes=[];
+    for(const ev of rows){
+      if(ev.event_type==='order_edited'){const p=parse(ev.new_value,{});for(const line of p.changes||[])changes.push(text(line,240));}
+      else changes.push('Orario aggiornato: '+text(ev.old_value,40)+' → '+text(ev.new_value,40));
+    }
+    return out({changes:changes.slice(-35),has_changes:changes.length>0});
+  }
+
   if(p==='/api/admin/order-reschedule'&&m==='POST'){
     const b=await body(req),id=text(b.id,30),d=text(b.date,10),t=text(b.time,5),s=await settings(env.DB);if(!/^\d{4}-\d{2}-\d{2}$/.test(d)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(t))return fail('Data o orario non valido');
     const o=await env.DB.prepare('SELECT * FROM orders WHERE public_id=?').bind(id).first();if(!o)return fail('Ordine non trovato',404);if(!ACTIVE_STATUSES.includes(o.status))return fail('Puoi cambiare l’orario solo a ordini ancora aperti',409);
@@ -279,15 +381,16 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
   if(p==='/api/admin/stats'&&m==='GET'){
     const from=text(url.searchParams.get('from'),10),to=text(url.searchParams.get('to'),10);
     if(!/^\d{4}-\d{2}-\d{2}$/.test(from)||!/^\d{4}-\d{2}-\d{2}$/.test(to)||to<from||((new Date(to)-new Date(from))/86400000)>3660)return fail('Periodo non valido');
-    const rows=(await env.DB.prepare(`SELECT public_id,pickup_date,pickup_time,status,items_json,total_cents,payment_status,whatsapp_sent_at,created_at,fulfillment_type,delivery_fee_cents,delivery_zone_id FROM orders WHERE pickup_date BETWEEN ? AND ? ORDER BY pickup_date,pickup_time`).bind(from,to).all()).results;
-    const today=localParts(),tot={orders:0,bowls:0,requested_cents:0,paid_cents:0,delivered:0,not_delivered:0,pending:0,accepted:0,cancelled:0,rejected:0,uncollected_overdue:0,unpaid_delivered:0,whatsapp_opened:0,no_show:0,excess_cents:0},days={},ingredients=new Map(),categories={},hours={},services={pickup:{orders:0,bowls:0,paid_cents:0},delivery:{orders:0,bowls:0,paid_cents:0}},areaStats=new Map();let deliveryFees=0;
-    for(const o of rows){const dropped=['cancelled','rejected','no_show'].includes(o.status);const delivered=o.status==='completed';const qty=parse(o.items_json,[]).reduce((n,it)=>n+(Number(it.quantity)||0),0);tot.orders++;tot.bowls+=qty;const kind=o.fulfillment_type==='delivery'?'delivery':'pickup';services[kind].orders++;services[kind].bowls+=qty;if(o.payment_status==='paid')services[kind].paid_cents+=Number(o.total_cents)||0;if(kind==='delivery'){if(!dropped)deliveryFees+=Number(o.delivery_fee_cents)||0;const key=o.delivery_zone_id||'zona-non-specificata';const area=areaStats.get(key)||{zone_id:key,orders:0,bowls:0,paid_cents:0};area.orders++;area.bowls+=qty;if(o.payment_status==='paid')area.paid_cents+=Number(o.total_cents)||0;areaStats.set(key,area);} if(!dropped)tot.requested_cents+=Number(o.total_cents)||0;if(o.payment_status==='paid')tot.paid_cents+=Number(o.total_cents)||0;if(delivered)tot.delivered++;else tot.not_delivered++;if(o.status==='pending')tot.pending++;if(['accepted','preparing','ready'].includes(o.status))tot.accepted++;if(o.status==='cancelled')tot.cancelled++;if(o.status==='no_show')tot.no_show++;if(o.status==='rejected')tot.rejected++;if(delivered&&o.payment_status!=='paid')tot.unpaid_delivered++;if(o.whatsapp_sent_at)tot.whatsapp_opened++;if(!delivered&&!dropped&&(o.pickup_date<today.date||(o.pickup_date===today.date&&o.pickup_time<today.time)))tot.uncollected_overdue++;
+    const rows=(await env.DB.prepare(`SELECT public_id,pickup_date,pickup_time,status,items_json,total_cents,payment_status,whatsapp_sent_at,created_at,fulfillment_type,delivery_fee_cents,delivery_zone_id,phone FROM orders WHERE pickup_date BETWEEN ? AND ? ORDER BY pickup_date,pickup_time`).bind(from,to).all()).results;
+    const today=localParts(),tot={orders:0,bowls:0,requested_cents:0,paid_cents:0,delivered:0,not_delivered:0,pending:0,accepted:0,cancelled:0,rejected:0,uncollected_overdue:0,unpaid_delivered:0,whatsapp_opened:0,no_show:0,excess_cents:0,valid_bowls:0,delivered_bowls:0,unique_customers:0,repeat_customers:0,sauce_extra_cents:0,other_extra_cents:0},days={},ingredients=new Map(),categories={},hours={},customerFrequency=new Map(),extrasByCategory=new Map(),services={pickup:{orders:0,bowls:0,paid_cents:0},delivery:{orders:0,bowls:0,paid_cents:0}},areaStats=new Map();let deliveryFees=0;
+    for(const o of rows){const dropped=['cancelled','rejected','no_show'].includes(o.status);const delivered=o.status==='completed';const qty=parse(o.items_json,[]).reduce((n,it)=>n+(Number(it.quantity)||0),0);tot.orders++;tot.bowls+=qty;if(!dropped)tot.valid_bowls+=qty;if(delivered)tot.delivered_bowls+=qty;const customerKey=customerPhoneKey(o.phone);if(customerKey)customerFrequency.set(customerKey,(customerFrequency.get(customerKey)||0)+1);const kind=o.fulfillment_type==='delivery'?'delivery':'pickup';services[kind].orders++;services[kind].bowls+=qty;if(o.payment_status==='paid')services[kind].paid_cents+=Number(o.total_cents)||0;if(kind==='delivery'){if(!dropped)deliveryFees+=Number(o.delivery_fee_cents)||0;const key=o.delivery_zone_id||'zona-non-specificata';const area=areaStats.get(key)||{zone_id:key,orders:0,bowls:0,paid_cents:0};area.orders++;area.bowls+=qty;if(o.payment_status==='paid')area.paid_cents+=Number(o.total_cents)||0;areaStats.set(key,area);} if(!dropped)tot.requested_cents+=Number(o.total_cents)||0;if(o.payment_status==='paid')tot.paid_cents+=Number(o.total_cents)||0;if(delivered)tot.delivered++;else tot.not_delivered++;if(o.status==='pending')tot.pending++;if(['accepted','preparing','ready'].includes(o.status))tot.accepted++;if(o.status==='cancelled')tot.cancelled++;if(o.status==='no_show')tot.no_show++;if(o.status==='rejected')tot.rejected++;if(delivered&&o.payment_status!=='paid')tot.unpaid_delivered++;if(o.whatsapp_sent_at)tot.whatsapp_opened++;if(!delivered&&!dropped&&(o.pickup_date<today.date||(o.pickup_date===today.date&&o.pickup_time<today.time)))tot.uncollected_overdue++;
        const d=days[o.pickup_date]||{date:o.pickup_date,orders:0,bowls:0,requested_cents:0,paid_cents:0,delivered:0};d.orders++;d.bowls+=qty;if(!dropped)d.requested_cents+=Number(o.total_cents)||0;if(o.payment_status==='paid')d.paid_cents+=Number(o.total_cents)||0;if(delivered)d.delivered++;days[o.pickup_date]=d;
        const hour=o.pickup_time.slice(0,2);hours[hour]=(hours[hour]||0)+1;
-       if(!dropped)for(const it of parse(o.items_json,[])){for(const c of it.selections||[]){categories[c.category]=(categories[c.category]||0)+1;for(const item of c.selected||[]){const k=item.id||item.name,prev=ingredients.get(k)||{id:k,name:item.name||k,category:c.category,count:0};prev.count+=(Number(item.quantity)||1)*(Number(it.quantity)||1);ingredients.set(k,prev);}}}
+       if(!dropped)for(const it of parse(o.items_json,[])){for(const c of it.selections||[]){categories[c.category]=(categories[c.category]||0)+1;const supplement=(Number(c.extra_cents)||0)*(Number(it.quantity)||1);if(c.id==='salse')tot.sauce_extra_cents+=supplement;else tot.other_extra_cents+=supplement;extrasByCategory.set(c.category,(extrasByCategory.get(c.category)||0)+supplement);for(const item of c.selected||[]){const k=item.id||item.name,prev=ingredients.get(k)||{id:k,name:item.name||k,category:c.category,count:0};prev.count+=(Number(item.quantity)||1)*(Number(it.quantity)||1);ingredients.set(k,prev);}}}
     }
+    tot.unique_customers=customerFrequency.size;tot.repeat_customers=[...customerFrequency.values()].filter(n=>n>1).length;
     const topIngredients=[...ingredients.values()].sort((a,b)=>b.count-a.count||a.name.localeCompare(b.name)).slice(0,25);
-    return out({from,to,totals:tot,by_day:Object.values(days).sort((a,b)=>a.date.localeCompare(b.date)),by_hour:Object.entries(hours).sort().map(([hour,count])=>({hour,count})),top_ingredients:topIngredients,by_service:services,by_zone:[...areaStats.values()],delivery_fees_charged_cents:deliveryFees});
+    return out({from,to,totals:tot,by_day:Object.values(days).sort((a,b)=>a.date.localeCompare(b.date)),by_hour:Object.entries(hours).sort().map(([hour,count])=>({hour,count})),top_ingredients:topIngredients,by_service:services,by_zone:[...areaStats.values()],delivery_fees_charged_cents:deliveryFees,extras_by_category:[...extrasByCategory].map(([category,cents])=>({category,cents})).sort((a,b)=>b.cents-a.cents)});
   }
   if(p==='/api/admin/customer-recovery'&&m==='POST'){
     const b=await body(req),phone=normalizePhone(b.phone);
@@ -324,6 +427,13 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
     try{await ensureRecoverySchema(env.DB);}catch{return fail('Impossibile inizializzare l’archivio codici cliente in D1.',503);}
     const recovery=await env.DB.prepare('SELECT phone_key FROM customer_recovery WHERE phone_key=?').bind(key).first();
     return out({phone:'+'+key,name:rows[0].customer_name,orders:rows.slice().reverse().map(o=>orderView(o,true)),partial:rows.length===200,has_recovery_code:Boolean(recovery)});
+  }
+  if(p==='/api/admin/alerts'&&m==='GET'){
+    const now=localParts();
+    const pending=(await env.DB.prepare("SELECT public_id,customer_name,created_at,pickup_date,pickup_time FROM orders WHERE status='pending' ORDER BY created_at ASC LIMIT 100").all()).results;
+    const unnotified=(await env.DB.prepare("SELECT DISTINCT o.public_id,o.customer_name FROM order_events e JOIN orders o ON o.public_id=e.order_id WHERE e.event_type IN ('order_edited','rescheduled','delivery_route_set') AND o.status IN ('pending','accepted','preparing','ready') AND (o.whatsapp_sent_at IS NULL OR e.created_at>o.whatsapp_sent_at) ORDER BY o.public_id LIMIT 100").all()).results;
+    const oldPending=pending.filter(x=>Date.now()-Date.parse(x.created_at)>8*60000);
+    return out({pending_total:pending.length,pending_older_than_8_min:oldPending.length,pending_ids:oldPending.slice(0,10).map(x=>x.public_id),uncommunicated_changes:unnotified.length,uncommunicated_ids:unnotified.slice(0,10).map(x=>x.public_id),checked_at:now.date+' '+now.time});
   }
   if(p==='/api/admin/operations'&&m==='GET'){
     const date=text(url.searchParams.get('date')||localParts().date,10);
@@ -369,6 +479,36 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
     const b=await body(req),id=text(b.id,70);await env.DB.prepare('DELETE FROM ingredient_images WHERE ingredient_id=?').bind(id).run();return out({ok:true});
   }
   if(p==='/api/admin/orders'&&m==='GET'){const date=url.searchParams.get('date')||localParts().date,filter=url.searchParams.get('filter')||'all';const values=[];let sql='SELECT * FROM orders WHERE 1=1';if(date!=='all'){sql+=' AND pickup_date=?';values.push(date);}if(filter!=='all'){sql+=' AND status=?';values.push(filter);}sql+=' ORDER BY pickup_date DESC,pickup_time ASC,created_at ASC LIMIT 300';const rows=(await env.DB.prepare(sql).bind(...values).all()).results;return out({orders:rows.map(x=>orderView(x,true))});}
+
+  if(p==='/api/admin/order-detail'&&m==='GET'){
+    const id=text(url.searchParams.get('id'),30),o=await env.DB.prepare('SELECT * FROM orders WHERE public_id=?').bind(id).first();
+    return o?out({order:orderView(o,true)}):fail('Ordine non trovato',404);
+  }
+  if(p==='/api/admin/print-queue'&&m==='GET'){
+    try{await ensurePrintSchema(env.DB);}catch(e){console.error('print/schema',e);return fail('Archivio stampa D1 non disponibile.',503);}
+    const rows=(await env.DB.prepare("SELECT j.id,j.order_id,j.revision,j.status,j.created_at,j.printed_at,o.status AS order_status,o.customer_name,o.pickup_date,o.pickup_time,o.items_json,o.total_cents FROM print_jobs j JOIN orders o ON o.public_id=j.order_id ORDER BY j.id DESC LIMIT 200").all()).results;
+    return out({jobs:rows.map(j=>({...j,bowls:bowlCount(parse(j.items_json,[])),items_json:undefined})),device_connected:false,device_message:'Nessuna stampante associata. La coda conserva le comande, ma non effettua stampe automatiche.'});
+  }
+  if(p==='/api/admin/print-queue'&&m==='POST'){
+    const b=await body(req),id=text(b.id,30);
+    if(!await env.DB.prepare('SELECT public_id FROM orders WHERE public_id=?').bind(id).first())return fail('Ordine non trovato',404);
+    try{await queuePrint(env.DB,id);}catch(e){console.error('print/queue',e);return fail('Non è stato possibile accodare la comanda in D1.',503);}
+    return out({ok:true});
+  }
+  if(p==='/api/admin/print-job-status'&&m==='POST'){
+    const b=await body(req),id=num(b.job_id,1,1000000000,0),status=b.status;
+    if(!id||!['printed','queued','cancelled'].includes(status))return fail('Comanda o stato non valido',400);
+    await ensurePrintSchema(env.DB);
+    const r=await env.DB.prepare("UPDATE print_jobs SET status=?,printed_at=CASE WHEN ?='printed' THEN ? ELSE NULL END,updated_at=? WHERE id=?").bind(status,status,utcNow(),utcNow(),id).run();
+    if(!r.meta?.changes)return fail('Comanda non trovata',404);
+    return out({ok:true});
+  }
+  if(p==='/api/admin/print-settings'&&m==='POST'){
+    const b=await body(req),enabled=b.queue_on_accept===true;
+    await env.DB.prepare("INSERT INTO settings(key,value) VALUES('print_queue_on_accept',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(enabled?'true':'false').run();
+    return out({ok:true,queue_on_accept:enabled});
+  }
+
   if(p==='/api/admin/order-status'&&m==='POST'){
     const b=await body(req),id=text(b.id,30),status=text(b.status,30);
     if(!MANAGE_STATUSES.includes(status))return fail('Stato non valido');
@@ -377,7 +517,12 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
     if(!(transitions[old.status]||[]).includes(status))return fail('Passaggio di stato non consentito',409);
     const update=await env.DB.prepare('UPDATE orders SET status=?,updated_at=? WHERE public_id=? AND status=?').bind(status,utcNow(),id,old.status).run();
     if(!update.meta.changes)return fail('Ordine modificato contemporaneamente: aggiorna la pagina',409);
-    await event(env.DB,id,'status',old.status,status);return out({ok:true});
+    await event(env.DB,id,'status',old.status,status);
+    if(status==='accepted'){
+      try{if((await settings(env.DB)).print_queue_on_accept==='true')await queuePrint(env.DB,id);}
+      catch(e){console.error('print/accept-queue',e);}
+    }
+    return out({ok:true});
   }
   if(p==='/api/admin/order-payment'&&m==='POST'){const b=await body(req),id=text(b.id,30);const o=await env.DB.prepare('SELECT status FROM orders WHERE public_id=?').bind(id).first();if(!o)return fail('Ordine non trovato',404);if(o.status!=='completed')return fail('Segna prima l’ordine come ritirato');await env.DB.prepare("UPDATE orders SET payment_status='paid',updated_at=? WHERE public_id=?").bind(utcNow(),id).run();await event(env.DB,id,'payment','unpaid','paid');return out({ok:true});}
   if(p==='/api/admin/order-whatsapp'&&m==='POST'){const b=await body(req);const id=text(b.id,30);const o=await env.DB.prepare('SELECT status FROM orders WHERE public_id=?').bind(id).first();if(!o)return fail('Ordine non trovato',404);if(!['accepted','preparing','ready','completed','no_show'].includes(o.status))return fail('Conferma prima l’ordine');await env.DB.prepare('UPDATE orders SET whatsapp_sent_at=?,updated_at=? WHERE public_id=?').bind(utcNow(),id).run();await event(env.DB,id,'whatsapp_opened',null,o.status);return out({ok:true});}

@@ -1,0 +1,21 @@
+name: Verifica Ilèa Resort
+on:
+  push:
+    branches:
+      - main
+      - v16-ordini-avvisi-statistiche-stampa
+  pull_request:
+    branches:
+      - main
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Sintassi JavaScript
+        run: npm run check
+      - name: Test prezzi, capienza, ordini e integrazioni
+        run: node --test tests/v16-validation.mjs
