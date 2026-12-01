@@ -29,6 +29,16 @@ async function primaryCustomerName(db,phone,provided){
  return text(existing?.customer_name||provided,80);
 }
 
+// Customer recovery is an individual secret tied to the normalized phone, never to a browser.
+// The encrypted copy is only returned to an authenticated admin for manual WhatsApp sharing.
+function recoveryCode(){const bytes=crypto.getRandomValues(new Uint8Array(10));const hex=[...bytes].map(v=>v.toString(16).padStart(2,'0')).join('').toUpperCase();return 'ILEA-'+hex.match(/.{1,5}/g).join('-');}
+function tidyRecoveryCode(v){return text(v,48).toUpperCase().replace(/[^A-Z0-9]/g,'');}
+async function recoveryKey(secret){if(!secret||secret.length<32)throw Error('SESSION_SECRET deve contenere almeno 32 caratteri');const digest=await crypto.subtle.digest('SHA-256',encode('ilea-customer-recovery-v1:'+secret));return crypto.subtle.importKey('raw',digest,{name:'AES-GCM'},false,['encrypt','decrypt']);}
+async function sealRecovery(code,secret){const iv=crypto.getRandomValues(new Uint8Array(12));const key=await recoveryKey(secret);const enc=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,encode(code));return b64(iv)+'.'+b64(enc);}
+function fromB64(s){const str=atob(s.replace(/-/g,'+').replace(/_/g,'/'));return Uint8Array.from(str,c=>c.charCodeAt(0));}
+async function openRecovery(cipher,secret){const [v,data]=String(cipher).split('.');const value=await crypto.subtle.decrypt({name:'AES-GCM',iv:fromB64(v)},await recoveryKey(secret),fromB64(data));return new TextDecoder().decode(value);}
+async function recoveryDigest(phone,code,secret){return hash('ilea-recovery-check-v1:'+phone+':'+tidyRecoveryCode(code)+':'+secret);}
+function phoneVariants(phone){const key=customerPhoneKey(phone);return {key,local:key.startsWith('39')?key.slice(2):key};}
 function makeDeliveryPlan(rows,order,gap,nowMinutes=null){const priority=new Map(order.map((z,i)=>[z.id,Number(z.sort_order??i)]));const sorted=[...rows].sort((a,b)=>a.pickup_time.localeCompare(b.pickup_time)||(priority.get(a.delivery_zone_id)??999)-(priority.get(b.delivery_zone_id)??999)||a.created_at.localeCompare(b.created_at));let prev=-gap;return sorted.map((o,i)=>{const requested=minOf(o.pickup_time);const eta=Math.max(requested,prev+gap,nowMinutes??0);prev=eta;return {...o,estimated_time:clock(eta%1440),next_day:eta>=1440,sequence:i+1,delay_minutes:eta-requested};});}
 function slotsFor(date,s,counts){if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||new Date(date+'T12:00:00Z').toISOString().slice(0,10)!==date)return [];
  const now=localParts(),max=num(s.max_days_ahead,1,60,14),lead=num(s.lead_minutes,0,720,30),min=num(s.slot_minutes,5,120,15),cap=num(s.slot_capacity,1,500,20);
@@ -120,14 +130,21 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
  }
  if(p==='/api/public/order-status'&&m==='GET'){const id=text(url.searchParams.get('id'),30),token=text(url.searchParams.get('token'),90);const o=await env.DB.prepare('SELECT * FROM orders WHERE public_id=? AND public_token=?').bind(id,token).first();return o?out(orderView(o)):fail('Ordine non trovato',404);}
  if(p==='/api/public/history'&&m==='POST'){
-  if(!await throttle(req,env,'history',6,900))return fail('Troppi tentativi. Riprova più tardi.',429);
-  const b=await body(req),phone=normalizePhone(b.phone),token=text(b.token,100);
-  if(!phone||token.length<50)return fail('Numero e chiave privata di un ordine precedente richiesti',400);
-  const proof=await env.DB.prepare('SELECT public_id FROM orders WHERE phone=? AND public_token=?').bind(phone,token).first();
-  if(!proof)return fail('Verifica non riuscita. Usa lo stesso dispositivo di un ordine precedente.',403);
-  const result=(await env.DB.prepare('SELECT public_id,pickup_date,pickup_time,status,items_json,total_cents FROM orders WHERE phone=? ORDER BY created_at DESC LIMIT 30').bind(phone).all()).results;
+  if(!await throttle(req,env,'history',6,900))return fail('Troppi tentativi. Riprova tra 15 minuti.',429);
+  const b=await body(req),phone=normalizePhone(b.phone),code=text(b.code,48),oldToken=text(b.token,100);
+  if(!phone||(!code&&oldToken.length<50))return fail('Inserisci il numero WhatsApp e il tuo codice personale.',400);
+  const {key,local}=phoneVariants(phone);let authorized=false;
+  if(code){
+   const record=await env.DB.prepare('SELECT code_hash FROM customer_recovery WHERE phone_key=?').bind(key).first();
+   if(record){const submitted=await recoveryDigest(key,code,env.SESSION_SECRET);authorized=await verify(submitted,record.code_hash,env.SESSION_SECRET);}
+  }else if(oldToken.length>=50){
+   // Only pre-existing browser sessions: preserve the old, per-order private token.
+   const proof=await env.DB.prepare("SELECT public_id FROM orders WHERE public_token=? AND REPLACE(REPLACE(REPLACE(phone,'+',''),' ',''),'-','') IN (?,?,?)").bind(oldToken,key,local,'00'+key).first();authorized=Boolean(proof);
+  }
+  if(!authorized)return fail('Numero o codice personale non valido. Richiedi il codice al ristorante.',403);
+  const result=(await env.DB.prepare("SELECT public_id,pickup_date,pickup_time,status,items_json,total_cents FROM orders WHERE REPLACE(REPLACE(REPLACE(phone,'+',''),' ',''),'-','') IN (?,?,?) ORDER BY created_at DESC LIMIT 100").bind(key,local,'00'+key).all()).results;
   const owner=await primaryCustomerName(env.DB,phone,'Cliente');
-  return out({customer_name:owner,phone,orders:result.map(o=>({id:o.public_id,date:o.pickup_date,time:o.pickup_time,status:o.status,items:parse(o.items_json,[]),total_cents:o.total_cents}))});
+  return out({customer_name:owner,phone:'+'+key,orders:result.map(o=>({id:o.public_id,date:o.pickup_date,time:o.pickup_time,status:o.status,items:parse(o.items_json,[]),total_cents:o.total_cents}))});
  }
  if(p==='/api/admin/login'&&m==='POST'){if(!env.ADMIN_PASSWORD||!env.SESSION_SECRET||env.SESSION_SECRET.length<32)return fail('Credenziali admin non configurate',503);const ip=await hash(req.headers.get('CF-Connecting-IP')||'local');const old=await env.DB.prepare('SELECT * FROM login_attempts WHERE ip_hash=?').bind(ip).first();const current=Math.floor(Date.now()/1000);if(old&&old.failures>=5&&current-old.last_failure<900)return fail('Troppi tentativi. Riprova tra 15 minuti.',429);const b=await body(req),candidate=text(b.password,500);if(await hash(candidate)!==await hash(env.ADMIN_PASSWORD)){const n=old&&current-old.last_failure<900?old.failures+1:1;await env.DB.prepare('INSERT INTO login_attempts(ip_hash,failures,last_failure) VALUES(?,?,?) ON CONFLICT(ip_hash) DO UPDATE SET failures=excluded.failures,last_failure=excluded.last_failure').bind(ip,n,current).run();return fail('Password non corretta',401);}await env.DB.prepare('DELETE FROM login_attempts WHERE ip_hash=?').bind(ip).run();const expiry=String(Date.now()+12*3600*1000);const sig=await sign(expiry,env.SESSION_SECRET);const r=out({ok:true});r.headers.set('set-cookie',cookie(`${expiry}.${sig}`,req,43200));return r;}
  if(p.startsWith('/api/admin/')){
@@ -240,6 +257,21 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
     }
     const topIngredients=[...ingredients.values()].sort((a,b)=>b.count-a.count||a.name.localeCompare(b.name)).slice(0,25);
     return out({from,to,totals:tot,by_day:Object.values(days).sort((a,b)=>a.date.localeCompare(b.date)),by_hour:Object.entries(hours).sort().map(([hour,count])=>({hour,count})),top_ingredients:topIngredients,by_service:services,by_zone:[...areaStats.values()],delivery_fees_charged_cents:deliveryFees});
+  }
+  if(p==='/api/admin/customer-recovery'&&m==='POST'){
+    const b=await body(req),phone=normalizePhone(b.phone),action=b.action==='rotate'?'rotate':'get';
+    if(!phone)return fail('Numero WhatsApp non valido',400);
+    const {key,local}=phoneVariants(phone);
+    const existingCustomer=await env.DB.prepare("SELECT public_id FROM orders WHERE REPLACE(REPLACE(REPLACE(phone,'+',''),' ',''),'-','') IN (?,?,?) LIMIT 1").bind(key,local,'00'+key).first();
+    if(!existingCustomer)return fail('Cliente senza ordini: codice non disponibile',404);
+    let rec=await env.DB.prepare('SELECT code_cipher FROM customer_recovery WHERE phone_key=?').bind(key).first();
+    if(!rec||action==='rotate'){
+      const code=recoveryCode(),cipher=await sealRecovery(code,env.SESSION_SECRET),digest=await recoveryDigest(key,code,env.SESSION_SECRET),signature=await sign(digest,env.SESSION_SECRET);
+      await env.DB.prepare("INSERT INTO customer_recovery(phone_key,code_hash,code_cipher) VALUES(?,?,?) ON CONFLICT(phone_key) DO UPDATE SET code_hash=excluded.code_hash,code_cipher=excluded.code_cipher,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')").bind(key,signature,cipher).run();
+      return out({phone:'+'+key,code,rotated:action==='rotate'});
+    }
+    let code;try{code=await openRecovery(rec.code_cipher,env.SESSION_SECRET);}catch{return fail('Impossibile leggere il codice: verifica SESSION_SECRET oppure rigeneralo dalla scheda cliente.',409);}
+    return out({phone:'+'+key,code,rotated:false});
   }
   if(p==='/api/admin/customers'&&m==='GET'){
     const all=(await env.DB.prepare(`SELECT phone,customer_name,status,payment_status,total_cents,created_at,id FROM orders ORDER BY created_at ASC,id ASC LIMIT 10000`).all()).results;
