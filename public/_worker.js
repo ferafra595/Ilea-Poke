@@ -30,6 +30,17 @@ async function primaryCustomerName(db,phone,provided){
 }
 
 // Customer recovery is an individual secret tied to the normalized phone, never to a browser.
+// The V14 schema is created idempotently if an older D1 Production database was not migrated.
+async function ensureRecoverySchema(db){
+ await db.prepare(`CREATE TABLE IF NOT EXISTS customer_recovery (
+ phone_key TEXT PRIMARY KEY,
+ code_hash TEXT NOT NULL,
+ code_cipher TEXT NOT NULL,
+ created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+ updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+ )`).run();
+}
+// Customer recovery is an individual secret tied to the normalized phone, never to a browser.
 // The encrypted copy is only returned to an authenticated admin for manual WhatsApp sharing.
 function recoveryCode(){const bytes=crypto.getRandomValues(new Uint8Array(10));const hex=[...bytes].map(v=>v.toString(16).padStart(2,'0')).join('').toUpperCase();return 'ILEA-'+hex.match(/.{1,5}/g).join('-');}
 function tidyRecoveryCode(v){return text(v,48).toUpperCase().replace(/[^A-Z0-9]/g,'');}
@@ -131,16 +142,12 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
  if(p==='/api/public/order-status'&&m==='GET'){const id=text(url.searchParams.get('id'),30),token=text(url.searchParams.get('token'),90);const o=await env.DB.prepare('SELECT * FROM orders WHERE public_id=? AND public_token=?').bind(id,token).first();return o?out(orderView(o)):fail('Ordine non trovato',404);}
  if(p==='/api/public/history'&&m==='POST'){
   if(!await throttle(req,env,'history',6,900))return fail('Troppi tentativi. Riprova tra 15 minuti.',429);
-  const b=await body(req),phone=normalizePhone(b.phone),code=text(b.code,48),oldToken=text(b.token,100);
-  if(!phone||(!code&&oldToken.length<50))return fail('Inserisci il numero WhatsApp e il tuo codice personale.',400);
+  const b=await body(req),phone=normalizePhone(b.phone),code=text(b.code,48);
+  if(!phone||!code)return fail('Inserisci il numero WhatsApp e il tuo codice personale.',400);
   const {key,local}=phoneVariants(phone);let authorized=false;
-  if(code){
-   const record=await env.DB.prepare('SELECT code_hash FROM customer_recovery WHERE phone_key=?').bind(key).first();
-   if(record){const submitted=await recoveryDigest(key,code,env.SESSION_SECRET);authorized=await verify(submitted,record.code_hash,env.SESSION_SECRET);}
-  }else if(oldToken.length>=50){
-   // Only pre-existing browser sessions: preserve the old, per-order private token.
-   const proof=await env.DB.prepare("SELECT public_id FROM orders WHERE public_token=? AND REPLACE(REPLACE(REPLACE(phone,'+',''),' ',''),'-','') IN (?,?,?)").bind(oldToken,key,local,'00'+key).first();authorized=Boolean(proof);
-  }
+  try{await ensureRecoverySchema(env.DB);}catch{return fail('Archivio codici cliente non disponibile. Controlla il collegamento D1.',503);}
+  const record=await env.DB.prepare('SELECT code_hash FROM customer_recovery WHERE phone_key=?').bind(key).first();
+  if(record&&env.SESSION_SECRET){const submitted=await recoveryDigest(key,code,env.SESSION_SECRET);authorized=await verify(submitted,record.code_hash,env.SESSION_SECRET);}
   if(!authorized)return fail('Numero o codice personale non valido. Richiedi il codice al ristorante.',403);
   const result=(await env.DB.prepare("SELECT public_id,pickup_date,pickup_time,status,items_json,total_cents FROM orders WHERE REPLACE(REPLACE(REPLACE(phone,'+',''),' ',''),'-','') IN (?,?,?) ORDER BY created_at DESC LIMIT 100").bind(key,local,'00'+key).all()).results;
   const owner=await primaryCustomerName(env.DB,phone,'Cliente');
@@ -262,6 +269,8 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
     const b=await body(req),phone=normalizePhone(b.phone),action=b.action==='rotate'?'rotate':'get';
     if(!phone)return fail('Numero WhatsApp non valido',400);
     const {key,local}=phoneVariants(phone);
+    try{await ensureRecoverySchema(env.DB);}catch{return fail('Impossibile inizializzare l’archivio codici cliente in D1.',503);}
+    if(!env.SESSION_SECRET||env.SESSION_SECRET.length<32)return fail('SESSION_SECRET non configurato correttamente per i codici cliente.',503);
     const existingCustomer=await env.DB.prepare("SELECT public_id FROM orders WHERE REPLACE(REPLACE(REPLACE(phone,'+',''),' ',''),'-','') IN (?,?,?) LIMIT 1").bind(key,local,'00'+key).first();
     if(!existingCustomer)return fail('Cliente senza ordini: codice non disponibile',404);
     let rec=await env.DB.prepare('SELECT code_cipher FROM customer_recovery WHERE phone_key=?').bind(key).first();
@@ -284,6 +293,7 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
     const local=key.startsWith('39')?key.slice(2):key;
     const rows=(await env.DB.prepare("SELECT * FROM orders WHERE REPLACE(REPLACE(REPLACE(phone,'+',''),' ',''),'-','') IN (?,?,?) ORDER BY created_at ASC,id ASC LIMIT 200").bind(key,local,'00'+key).all()).results;
     if(!rows.length)return fail('Nessun ordine associato al numero',404);
+    try{await ensureRecoverySchema(env.DB);}catch{return fail('Impossibile inizializzare l’archivio codici cliente in D1.',503);}
     const recovery=await env.DB.prepare('SELECT phone_key FROM customer_recovery WHERE phone_key=?').bind(key).first();
     return out({phone:'+'+key,name:rows[0].customer_name,orders:rows.slice().reverse().map(o=>orderView(o,true)),partial:rows.length===200,has_recovery_code:Boolean(recovery)});
   }
