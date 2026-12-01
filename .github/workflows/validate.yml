@@ -19,3 +19,7 @@ jobs:
         run: npm run check
       - name: Test prezzi, capienza, ordini e integrazioni
         run: node --test tests/v16-validation.mjs
+      - name: Compilazione Cloudflare Pages senza deploy
+        run: |
+          npm install --no-audit --no-fund
+          npx wrangler pages functions build public --outfile=/tmp/ilea-pages-check.js
