@@ -50,5 +50,7 @@ test('editor, WhatsApp, stampante e avvisi sono collegati',()=>{
  assert.ok(admin.includes('data-edit-order'));
  assert.ok(admin.includes('whatsappUrl(o,code,changeLines)'));
  assert.ok(admin.includes('Centro stampa'));
+ assert.ok(admin.includes('data-queue-print'));
+ assert.ok(worker.includes('print_queue_on_accept'));
  assert.ok(app.includes('checkoutReviewTotal'));
 });
