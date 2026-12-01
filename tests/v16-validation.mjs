@@ -41,7 +41,7 @@ test('la cronologia individua modifica dell’orario e degli ingredienti',()=>{
  const old={pickup_date:'2026-12-01',pickup_time:'20:15',fulfillment_type:'pickup',customer_name:'Mario',phone:'+393331234567',delivery_address_json:null,notes:'',items_json:JSON.stringify(original.items),total_cents:original.total};
  const now={date:'2026-12-01',time:'20:30',fulfillment_type:'pickup',name:'Mario',phone:'+393331234567',delivery_address:null,notes:'',items:edited.items,total_cents:edited.total};
  const changes=lib.orderEditChanges(old,now);
- assert.ok(changes.some(x=>x.includes('Orario')));
+ assert.ok(changes.some(x=>/orario/i.test(x)));
  assert.ok(changes.some(x=>x.includes('Proteine')));
  assert.deepEqual(lib.orderEditChanges(old,{...now,time:old.pickup_time,items:original.items,total_cents:old.total_cents}),[]);
 });
