@@ -120,3 +120,15 @@ test('archivio: paginazione dal server, ricerca e pulsanti iPhone',()=>{
  assert.ok(admin.includes('ordersNext'));
  assert.ok(admin.includes('orderPage=1'));
 });
+
+
+test('ordine: badge da avvisare e avvisato collegati alla conferma persistente',()=>{
+ assert.ok(worker.includes('AS customer_notified_at'));
+ assert.ok(worker.includes('AS needs_customer_notice'));
+ assert.ok(worker.includes('order_communications'));
+ assert.ok(worker.includes('notified_at:notifiedAt'));
+ assert.ok(admin.includes('customer-notice-badge'));
+ assert.ok(admin.includes('! Da avvisare'));
+ assert.ok(admin.includes('✓ Avvisato'));
+ assert.ok(admin.includes('order.needs_customer_notice=false'));
+});
