@@ -570,7 +570,7 @@ button.ops-live-card:hover,button.ops-live-card:focus-visible{border-color:#86a8
 
 /* Prefisso internazionale WhatsApp condiviso tra sito e gestionale */
 .phone-country-field{display:flex;align-items:stretch;width:100%;min-width:0;gap:7px;flex-wrap:wrap}
-.phone-country-field .phone-prefix-select{flex:0 1 152px;width:152px;max-width:180px;min-width:125px;min-height:47px;border:1px solid #d5e0d1;border-radius:11px;padding:10px 9px;background:#fff;color:#2d4b37;font-family:inherit;font-weight:600;font-size:13px;line-height:1.3;cursor:pointer}
+.phone-country-field .phone-prefix-select{flex:0 0 94px;width:94px;max-width:94px;min-width:94px;min-height:47px;border:1px solid #d5e0d1;border-radius:11px;padding:10px 9px;background:#fff;color:#2d4b37;font-family:inherit;font-weight:600;font-size:13px;line-height:1.3;cursor:pointer}
 .phone-country-field .phone-local-number{flex:1 1 145px;width:auto!important;min-width:115px!important;max-width:100%;min-height:47px;margin:0}
 .phone-country-field .phone-custom-prefix:not(.hidden){flex:0 1 83px;width:83px!important;min-width:78px!important;max-width:100px!important;min-height:47px}
 .phone-country-field .phone-custom-prefix.hidden{display:none!important}
@@ -581,7 +581,7 @@ button.ops-live-card:hover,button.ops-live-card:focus-visible{border-color:#86a8
 .ilea-manual-dialog .phone-country-field{width:100%;min-width:0}
 @media(max-width:650px){
  .phone-country-field{gap:7px}
- .phone-country-field .phone-prefix-select{flex:0 1 135px;width:135px;min-width:120px;font-size:12px;padding:9px 5px}
+ .phone-country-field .phone-prefix-select{flex:0 0 86px;width:86px;min-width:86px;max-width:86px;font-size:12px;padding:9px 5px}
  .phone-country-field .phone-local-number{flex:1 1 120px;font-size:16px!important}
  .reorder-fields .phone-country-field{flex:1 1 100%;width:100%}
  .reorder-fields #reorderCode,.reorder-fields #lookupOrders{width:100%;flex:1 1 100%}
