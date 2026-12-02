@@ -87,3 +87,36 @@ test('riordino ingredienti: API, controllo categoria e ordine condiviso col sito
  assert.ok(admin.includes("data-move-position=\"after\""));
  assert.ok(admin.includes("loadBootstrap();"));
 });
+
+
+test('anagrafica cliente persistente e codice unico per numero',()=>{
+ assert.ok(worker.includes('CREATE TABLE IF NOT EXISTS customer_registry'));
+ assert.ok(worker.includes('INSERT OR IGNORE INTO customer_registry'));
+ assert.ok(worker.includes('SELECT primary_name FROM customer_registry'));
+ assert.ok(worker.includes('INSERT OR IGNORE INTO customer_recovery'));
+});
+test('WhatsApp: l’apertura non equivale a cliente avvisato',()=>{
+ assert.ok(worker.includes('/api/admin/order-communication-confirm'));
+ assert.ok(worker.includes('order_communications'));
+ assert.ok(worker.includes('customer_notified'));
+ assert.ok(admin.includes('data-customer-notified'));
+ assert.ok(admin.includes('Confermi di aver effettivamente inviato'));
+ assert.ok(admin.includes('markWhatsapp'));
+});
+test('comande: snapshot immutabile, revisione per contenuto e blocco versione superata',()=>{
+ assert.ok(worker.includes('snapshot_json TEXT'));
+ assert.ok(worker.includes('async function printRevision'));
+ assert.ok(worker.includes('INSERT OR IGNORE INTO print_jobs(order_id,revision,snapshot_json)'));
+ assert.ok(worker.includes('/api/admin/print-snapshot'));
+ assert.ok(worker.includes('print_status'));
+ assert.ok(admin.includes('data-job-id'));
+ assert.ok(admin.includes('printOrder(x.dataset.jobPrint,Number(x.dataset.jobId))'));
+});
+test('archivio: paginazione dal server, ricerca e pulsanti iPhone',()=>{
+ assert.ok(worker.includes('SELECT COUNT(*) AS n FROM orders'));
+ assert.ok(worker.includes('LIMIT ? OFFSET ?'));
+ assert.ok(admin.includes('ordersSearchSubmit'));
+ assert.ok(admin.includes('ordersPrev'));
+ assert.ok(admin.includes('ordersNext'));
+ assert.ok(admin.includes('orderPage=1'));
+});
