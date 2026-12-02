@@ -533,3 +533,20 @@ button.ops-live-card:hover,button.ops-live-card:focus-visible{border-color:#86a8
 .ops-live-card small{margin-top:auto;color:#496b51;font-size:11px;font-weight:700}
 .quick-filter-status{padding:10px 14px;margin:12px 0;background:#f1f7ee;border:1px solid #d4e5d0;border-radius:13px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .quick-filter-status button{margin-left:auto}
+
+
+/* Riordino ingredienti: scelta semplice di posizione, ottimizzato per smartphone */
+.ingredient-move-dialog{width:min(490px,calc(100vw - 22px));max-width:490px;padding:24px;max-height:calc(100dvh - 26px);overflow-y:auto;overscroll-behavior:contain}
+.ingredient-move-dialog .dialog-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.ingredient-move-dialog .dialog-head h2{margin:4px 0 12px;font-size:23px}
+.ingredient-move-dialog .field{margin:18px 0}
+.ingredient-move-dialog .field select{width:100%;min-height:48px}
+.ingredient-move-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.ingredient-move-actions button{width:100%;min-height:50px;white-space:normal}
+.ingredient-actions [data-move-ingredient]{white-space:nowrap}
+@media(max-width:650px){
+ .ingredient-move-dialog{padding:18px 15px}
+ .ingredient-move-actions{grid-template-columns:1fr}
+ .ingredient-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+ .ingredient-actions [data-move-ingredient]{flex:1 1 43%;min-height:42px}
+}
