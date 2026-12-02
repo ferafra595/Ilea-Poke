@@ -8,7 +8,7 @@ function fail(message,status=400){return out({error:message},status);}
 function text(x,max=160){return String(x??'').trim().slice(0,max);}
 function num(x,min,max,def){const v=Number(x);return Number.isInteger(v)&&v>=min&&v<=max?v:def;}
 function parse(s,fallback){try{return JSON.parse(s);}catch{return fallback;}}
-function normalizePhone(v){const raw=String(v??'').trim();let digits=raw.replace(/\D/g,'');if(digits.startsWith('00'))digits=digits.slice(2);if(digits.length===10&&digits.startsWith('3'))digits='39'+digits;else if(!raw.startsWith('+')&&!raw.startsWith('00'))return '';return /^\d{9,15}$/.test(digits)?'+'+digits:'';}
+function normalizePhone(v){const raw=String(v??'').trim();let digits=raw.replace(/\D/g,'');const international=raw.startsWith('+')||raw.startsWith('00');if(raw.startsWith('00'))digits=digits.slice(2);if(!international){if(digits.length===10&&digits.startsWith('3'))digits='39'+digits;else return '';}return /^\d{9,15}$/.test(digits)?'+'+digits:'';}
 function utcNow(){return new Date().toISOString();}
 function localParts(d=new Date()){const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Rome',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(d);const p=Object.fromEntries(parts.map(x=>[x.type,x.value]));return {date:`${p.year}-${p.month}-${p.day}`,time:`${p.hour}:${p.minute}`};}
 function nextDay(date,n){const d=new Date(`${date}T12:00:00Z`);d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);}
@@ -51,7 +51,7 @@ function orderEditChanges(old,now){
 
 function slotAcceptable(used,qty,cap,grace,type){return qty>0 && used<cap && (type==='delivery'?used+qty<=cap:used+qty<=cap+grace);}
 async function usedBowls(db,date,time,exclude=''){const row=await db.prepare(`SELECT COALESCE(SUM(CAST(json_extract(j.value,'$.quantity') AS INTEGER)),0) AS bowls FROM orders o,json_each(o.items_json) j WHERE o.pickup_date=? AND o.pickup_time=? AND o.status IN ('pending','accepted','preparing','ready') AND o.public_id<>?`).bind(date,time,exclude).first();return Number(row?.bowls||0);}
-function customerPhoneKey(v){let digits=String(v||'').replace(/\D/g,'');if(digits.startsWith('00'))digits=digits.slice(2);if(digits.length===10&&digits[0]==='3')digits='39'+digits;return digits.length>=9?digits:'';}
+function customerPhoneKey(v){const raw=String(v||'').trim();let digits=raw.replace(/\D/g,'');if(raw.startsWith('00'))digits=digits.slice(2);if(!raw.startsWith('+')&&!raw.startsWith('00')&&digits.length===10&&digits[0]==='3')digits='39'+digits;return digits.length>=9&&digits.length<=15?digits:'';}
 async function ensureCustomerRegistry(db){
  await db.prepare("CREATE TABLE IF NOT EXISTS customer_registry(phone_key TEXT PRIMARY KEY,primary_name TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')))").run();
 }
