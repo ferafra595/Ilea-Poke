@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "wrangler pages dev public",
     "deploy": "wrangler pages deploy public",
-    "check": "node --check public/_worker.js && node --check public/app.js && node --check public/admin.js",
+    "check": "node --check public/_worker.js && node --check public/app.js && node --check public/admin.js && node --check public/phone-prefix.js",
     "db:remote": "wrangler d1 execute ilea-poke --remote --file=./schema.sql"
   },
   "devDependencies": {
