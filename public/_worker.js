@@ -529,6 +529,29 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
   }
   if(p==='/api/admin/order-payment'&&m==='POST'){const b=await body(req),id=text(b.id,30);const o=await env.DB.prepare('SELECT status FROM orders WHERE public_id=?').bind(id).first();if(!o)return fail('Ordine non trovato',404);if(o.status!=='completed')return fail('Segna prima l’ordine come ritirato');await env.DB.prepare("UPDATE orders SET payment_status='paid',updated_at=? WHERE public_id=?").bind(utcNow(),id).run();await event(env.DB,id,'payment','unpaid','paid');return out({ok:true});}
   if(p==='/api/admin/order-whatsapp'&&m==='POST'){const b=await body(req);const id=text(b.id,30);const o=await env.DB.prepare('SELECT status FROM orders WHERE public_id=?').bind(id).first();if(!o)return fail('Ordine non trovato',404);if(!['accepted','preparing','ready','completed','no_show'].includes(o.status))return fail('Conferma prima l’ordine');await env.DB.prepare('UPDATE orders SET whatsapp_sent_at=?,updated_at=? WHERE public_id=?').bind(utcNow(),id).run();await event(env.DB,id,'whatsapp_opened',null,o.status);return out({ok:true});}
+  if(p==='/api/admin/ingredient-reorder'&&m==='POST'){
+    const b=await body(req),id=text(b.id,70),targetId=text(b.target_id,70),position=b.position;
+    if(!id||!targetId||id===targetId)return fail('Scegli un altro ingrediente come riferimento',400);
+    if(position!=='before'&&position!=='after')return fail('Seleziona prima o dopo',400);
+    const source=await env.DB.prepare('SELECT category_id FROM ingredients WHERE id=?').bind(id).first();
+    const target=await env.DB.prepare('SELECT category_id FROM ingredients WHERE id=?').bind(targetId).first();
+    if(!source||!target)return fail('Ingrediente non trovato',404);
+    if(source.category_id!==target.category_id)return fail('Puoi spostare un ingrediente soltanto nella stessa categoria',409);
+    const current=(await env.DB.prepare('SELECT id FROM ingredients WHERE category_id=? ORDER BY sort_order,id').bind(source.category_id).all()).results.map(x=>x.id);
+    if(current.length>500)return fail('Categoria troppo numerosa per il riordino',409);
+    const without=current.filter(x=>x!==id);
+    const targetIndex=without.indexOf(targetId);
+    if(targetIndex<0)return fail('Ingrediente di riferimento non trovato nella categoria',409);
+    without.splice(targetIndex+(position==='after'?1:0),0,id);
+    if(without.every((x,i)=>x===current[i]))return out({ok:true,unchanged:true});
+    // Aggiornamento atomico: tutti gli ingredienti ricevono un ordinamento univoco 1,2,3...
+    // Questo stesso sort_order viene già utilizzato da Admin e dalla homepage pubblica.
+    const cases=without.map(()=> 'WHEN ? THEN ?').join(' ');
+    const sql='UPDATE ingredients SET sort_order=CASE id '+cases+' ELSE sort_order END WHERE category_id=?';
+    const args=without.flatMap((x,i)=>[x,i+1]).concat(source.category_id);
+    await env.DB.prepare(sql).bind(...args).run();
+    return out({ok:true});
+  }
   if(p==='/api/admin/ingredient'&&m==='POST'){
     const b=await body(req),id=text(b.id,70),i=await env.DB.prepare('SELECT * FROM ingredients WHERE id=?').bind(id).first();
     if(!i)return fail('Ingrediente non trovato',404);
