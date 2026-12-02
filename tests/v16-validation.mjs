@@ -75,3 +75,15 @@ test('l’accettazione accoda per impostazione predefinita e segnala eventuali e
  assert.ok(worker.includes('print_queue_warning'));
  assert.ok(admin.includes('result.print_queued'));
 });
+
+
+test('riordino ingredienti: API, controllo categoria e ordine condiviso col sito',()=>{
+ assert.ok(worker.includes("/api/admin/ingredient-reorder"));
+ assert.ok(worker.includes("source.category_id!==target.category_id"));
+ assert.ok(worker.includes("ORDER BY sort_order,id"));
+ assert.ok(worker.includes("UPDATE ingredients SET sort_order=CASE id"));
+ assert.ok(admin.includes("data-move-ingredient"));
+ assert.ok(admin.includes("data-move-position=\"before\""));
+ assert.ok(admin.includes("data-move-position=\"after\""));
+ assert.ok(admin.includes("loadBootstrap();"));
+});
