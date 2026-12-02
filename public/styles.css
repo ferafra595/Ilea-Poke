@@ -558,3 +558,11 @@ button.ops-live-card:hover,button.ops-live-card:focus-visible{border-color:#86a8
 .order-pages button:disabled{opacity:.42;cursor:not-allowed}
 .ops-fast-search #ordersSearchSubmit{min-width:94px}
 @media(max-width:650px){.order-pages{display:grid;grid-template-columns:1fr 1fr}.order-pages>span{grid-column:1/-1;grid-row:1}.order-pages>button{width:100%;margin:0}.ops-fast-search #ordersSearchSubmit{width:100%}}
+
+
+/* Stato comunicazione cliente mostrato accanto alla conferma ordine */
+.customer-notice-badge{display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;white-space:nowrap;line-height:1.2;font-size:12px;font-weight:800;border-radius:9px;padding:8px 11px;margin-left:6px;border:1px solid transparent}
+.customer-notice-badge.needs-notice{background:#fff0d6;color:#965812;border-color:#ecc68c}
+.customer-notice-badge.is-notified{background:#e2f2e5;color:#23613b;border-color:#b9dcbf}
+.pickup-big{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+@media(max-width:600px){.pickup-big{gap:7px}.customer-notice-badge{font-size:11px;padding:7px 9px;margin-left:0}}
