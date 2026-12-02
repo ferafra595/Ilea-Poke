@@ -169,7 +169,7 @@ async function sessionOk(req,env){if(!env.SESSION_SECRET)return false;const raw=
 function cookie(value,req,age){const secure=new URL(req.url).protocol==='https:'?'; Secure':'';return `ilea_session=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${age}${secure}`;}
 async function body(req){const len=Number(req.headers.get('content-length')||0);if(len>30000)throw Error('Richiesta troppo grande');return await req.json();}
 function originOk(req,env){const origin=req.headers.get('origin');if(!origin)return true;return origin===new URL(req.url).origin || (!!env.APP_ORIGIN&&origin===env.APP_ORIGIN);}
-function orderView(o,includeContact=false){const r={id:o.public_id,status:o.status,date:o.pickup_date,time:o.pickup_time,items:parse(o.items_json,[]),total_cents:o.total_cents,created_at:o.created_at,whatsapp_sent_at:o.whatsapp_sent_at,payment_status:o.payment_status,fulfillment_type:o.fulfillment_type||'pickup',delivery_zone_id:o.delivery_zone_id||null,delivery_address:parse(o.delivery_address_json,null),delivery_fee_cents:Number(o.delivery_fee_cents||0),delivery_planned_time:o.delivery_planned_time||null,delivery_plan_confirmed_at:o.delivery_plan_confirmed_at||null,updated_at:o.updated_at||null};if(includeContact){r.customer_name=o.customer_name;r.phone=o.phone;r.notes=o.notes;r.admin_notes=o.admin_notes;r.email_status=o.email_status;}return r;}
+function orderView(o,includeContact=false){const r={id:o.public_id,status:o.status,date:o.pickup_date,time:o.pickup_time,items:parse(o.items_json,[]),total_cents:o.total_cents,created_at:o.created_at,whatsapp_sent_at:o.whatsapp_sent_at,payment_status:o.payment_status,fulfillment_type:o.fulfillment_type||'pickup',delivery_zone_id:o.delivery_zone_id||null,delivery_address:parse(o.delivery_address_json,null),delivery_fee_cents:Number(o.delivery_fee_cents||0),delivery_planned_time:o.delivery_planned_time||null,delivery_plan_confirmed_at:o.delivery_plan_confirmed_at||null,updated_at:o.updated_at||null,customer_notified_at:o.customer_notified_at||null,needs_customer_notice:Boolean(o.needs_customer_notice)};if(includeContact){r.customer_name=o.customer_name;r.phone=o.phone;r.notes=o.notes;r.admin_notes=o.admin_notes;r.email_status=o.email_status;}return r;}
 function computeItems(items,cats,s){if(!Array.isArray(items)||items.length<1||items.length>12)throw Error('Inserisci da 1 a 12 Poké');let total=0,count=0;const clean=[];
  for(const item of items){const qty=num(item.quantity,1,20,0);if(!qty)throw Error('Quantità non valida');const selections=item.selections;if(!selections||typeof selections!=='object'||Array.isArray(selections))throw Error('Composizione non valida');const result=[];let unit=num(s.base_price_cents,0,100000,1000);
  for(const cat of cats){const raw=selections[cat.id]||[];if(!Array.isArray(raw)||raw.length>100)throw Error('Selezioni non valide');const selected=[],seen=new Set();
@@ -334,9 +334,10 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
     const b=await body(req),id=text(b.id,30);
     if(!await env.DB.prepare('SELECT public_id FROM orders WHERE public_id=?').bind(id).first())return fail('Ordine non trovato',404);
     await ensureCommunicationSchema(env.DB);
-    await env.DB.prepare("INSERT INTO order_communications(order_id,last_confirmed_at) VALUES(?,?) ON CONFLICT(order_id) DO UPDATE SET last_confirmed_at=excluded.last_confirmed_at").bind(id,utcNow()).run();
+    const notifiedAt=utcNow();
+    await env.DB.prepare("INSERT INTO order_communications(order_id,last_confirmed_at) VALUES(?,?) ON CONFLICT(order_id) DO UPDATE SET last_confirmed_at=excluded.last_confirmed_at").bind(id,notifiedAt).run();
     await event(env.DB,id,'customer_notified',null,'WhatsApp: conferma manuale operatore');
-    return out({ok:true});
+    return out({ok:true,notified_at:notifiedAt});
   }
   if(p==='/api/admin/order-changes'&&m==='GET'){
     const id=text(url.searchParams.get('id'),30),o=await env.DB.prepare('SELECT public_id FROM orders WHERE public_id=?').bind(id).first();
@@ -518,6 +519,7 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
     const b=await body(req),id=text(b.id,70);await env.DB.prepare('DELETE FROM ingredient_images WHERE ingredient_id=?').bind(id).run();return out({ok:true});
   }
   if(p==='/api/admin/orders'&&m==='GET'){
+    await ensureCommunicationSchema(env.DB);
     const date=url.searchParams.get('date')||localParts().date,filter=url.searchParams.get('filter')||'all',search=text(url.searchParams.get('q')||'',80);
     const page=num(url.searchParams.get('page'),1,100000,1),pageSize=50,values=[];
     let where=' WHERE 1=1';
@@ -525,7 +527,7 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
     if(filter!=='all'){where+=' AND status=?';values.push(filter);}
     if(search){where+=" AND (customer_name LIKE ? OR phone LIKE ? OR public_id LIKE ? OR delivery_address_json LIKE ?)";values.push(...Array(4).fill('%'+search.replace(/[%_]/g,'')+'%'));}
     const count=await env.DB.prepare('SELECT COUNT(*) AS n FROM orders'+where).bind(...values).first();
-    const rows=(await env.DB.prepare('SELECT * FROM orders'+where+" ORDER BY CASE WHEN status='pending' THEN 0 WHEN status IN ('accepted','preparing','ready') THEN 1 ELSE 2 END,pickup_date DESC,pickup_time ASC,created_at ASC LIMIT ? OFFSET ?").bind(...values,pageSize,(page-1)*pageSize).all()).results;
+    const rows=(await env.DB.prepare('SELECT orders.*, (SELECT cm.last_confirmed_at FROM order_communications cm WHERE cm.order_id=orders.public_id) AS customer_notified_at, EXISTS(SELECT 1 FROM order_events e WHERE e.order_id=orders.public_id AND e.event_type IN (\'order_edited\',\'rescheduled\',\'delivery_route_set\') AND ((SELECT cm.last_confirmed_at FROM order_communications cm WHERE cm.order_id=orders.public_id) IS NULL OR e.created_at > (SELECT cm.last_confirmed_at FROM order_communications cm WHERE cm.order_id=orders.public_id))) AS needs_customer_notice FROM orders'+where+" ORDER BY CASE WHEN status='pending' THEN 0 WHEN status IN ('accepted','preparing','ready') THEN 1 ELSE 2 END,pickup_date DESC,pickup_time ASC,created_at ASC LIMIT ? OFFSET ?").bind(...values,pageSize,(page-1)*pageSize).all()).results;
     return out({orders:rows.map(x=>orderView(x,true)),page,page_size:pageSize,total:Number(count.n||0),pages:Math.max(1,Math.ceil(Number(count.n||0)/pageSize))});
   }
 
