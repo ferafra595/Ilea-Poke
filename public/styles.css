@@ -586,3 +586,5 @@ button.ops-live-card:hover,button.ops-live-card:focus-visible{border-color:#86a8
  .reorder-fields .phone-country-field{flex:1 1 100%;width:100%}
  .reorder-fields #reorderCode,.reorder-fields #lookupOrders{width:100%;flex:1 1 100%}
 }
+
+.sr-only{position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip:rect(0,0,0,0)!important;white-space:nowrap!important;border:0!important}
