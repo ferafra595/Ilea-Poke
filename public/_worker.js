@@ -52,10 +52,18 @@ function orderEditChanges(old,now){
 function slotAcceptable(used,qty,cap,grace,type){return qty>0 && used<cap && (type==='delivery'?used+qty<=cap:used+qty<=cap+grace);}
 async function usedBowls(db,date,time,exclude=''){const row=await db.prepare(`SELECT COALESCE(SUM(CAST(json_extract(j.value,'$.quantity') AS INTEGER)),0) AS bowls FROM orders o,json_each(o.items_json) j WHERE o.pickup_date=? AND o.pickup_time=? AND o.status IN ('pending','accepted','preparing','ready') AND o.public_id<>?`).bind(date,time,exclude).first();return Number(row?.bowls||0);}
 function customerPhoneKey(v){let digits=String(v||'').replace(/\D/g,'');if(digits.startsWith('00'))digits=digits.slice(2);if(digits.length===10&&digits[0]==='3')digits='39'+digits;return digits.length>=9?digits:'';}
+async function ensureCustomerRegistry(db){
+ await db.prepare("CREATE TABLE IF NOT EXISTS customer_registry(phone_key TEXT PRIMARY KEY,primary_name TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')))").run();
+}
 async function primaryCustomerName(db,phone,provided){
  const key=customerPhoneKey(phone),local=key.startsWith('39')?key.slice(2):key;
- const existing=await db.prepare("SELECT customer_name FROM orders WHERE REPLACE(REPLACE(REPLACE(phone,'+',''),' ',''),'-','') IN (?,?,?) ORDER BY created_at ASC,id ASC LIMIT 1").bind(key,local,'00'+key).first();
- return text(existing?.customer_name||provided,80);
+ if(!key)return text(provided,80);
+ await ensureCustomerRegistry(db);
+ const existing=await db.prepare("SELECT primary_name FROM customer_registry WHERE phone_key=?").bind(key).first();
+ if(existing)return existing.primary_name;
+ const first=await db.prepare("SELECT customer_name FROM orders WHERE REPLACE(REPLACE(REPLACE(phone,'+',''),' ',''),'-','') IN (?,?,?) ORDER BY created_at ASC,id ASC LIMIT 1").bind(key,local,'00'+key).first();
+ await db.prepare("INSERT OR IGNORE INTO customer_registry(phone_key,primary_name) VALUES(?,?)").bind(key,text(first?.customer_name||provided||'Cliente',80)).run();
+ return (await db.prepare("SELECT primary_name FROM customer_registry WHERE phone_key=?").bind(key).first()).primary_name;
 }
 
 // Customer recovery is an individual secret tied to the normalized phone, never to a browser.
@@ -85,6 +93,9 @@ function fromB64(s){const str=atob(s.replace(/-/g,'+').replace(/_/g,'/'));return
 async function openRecovery(cipher,secret){const [v,data]=String(cipher).split('.');const value=await crypto.subtle.decrypt({name:'AES-GCM',iv:fromB64(v)},await recoveryKey(secret),fromB64(data));return new TextDecoder().decode(value);}
 async function recoveryDigest(phone,code,secret){return hash('ilea-recovery-check-v1:'+phone+':'+tidyRecoveryCode(code)+':'+secret);}
 
+async function ensureCommunicationSchema(db){
+ await db.prepare("CREATE TABLE IF NOT EXISTS order_communications(order_id TEXT PRIMARY KEY,last_confirmed_at TEXT NOT NULL)").run();
+}
 async function ensurePrintSchema(db){
  await db.prepare(`CREATE TABLE IF NOT EXISTS print_jobs(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -94,14 +105,19 @@ async function ensurePrintSchema(db){
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   printed_at TEXT,
+  snapshot_json TEXT,
   UNIQUE(order_id,revision)
  )`).run();
+ const cols=(await db.prepare("PRAGMA table_info(print_jobs)").all()).results;
+ if(!cols.some(x=>x.name==='snapshot_json'))await db.prepare("ALTER TABLE print_jobs ADD COLUMN snapshot_json TEXT").run();
 }
 async function queuePrint(db,id){
  await ensurePrintSchema(db);
- const o=await db.prepare("SELECT public_id,updated_at,status FROM orders WHERE public_id=?").bind(id).first();
+ const o=await db.prepare("SELECT * FROM orders WHERE public_id=?").bind(id).first();
  if(!o||!['accepted','preparing','ready','completed'].includes(o.status))return false;
- const r=await db.prepare('INSERT OR IGNORE INTO print_jobs(order_id,revision) VALUES(?,?)').bind(id,o.updated_at).run();
+ const snapshot=JSON.stringify(orderView(o,true));
+ const r=await db.prepare('INSERT OR IGNORE INTO print_jobs(order_id,revision,snapshot_json) VALUES(?,?,?)').bind(id,o.updated_at,snapshot).run();
+ if(r.meta?.changes)await db.prepare("UPDATE print_jobs SET status='cancelled',updated_at=? WHERE order_id=? AND id<>(SELECT id FROM print_jobs WHERE order_id=? AND revision=?) AND status='queued'").bind(utcNow(),id,id,o.updated_at).run();
  return Boolean(r.meta?.changes);
 }
 
@@ -311,10 +327,20 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
     try{if((await settings(env.DB)).print_queue_on_accept!=='false'&&old.status!=='pending')await queuePrint(env.DB,id);}catch(e){console.error('print/edit-queue',e);}
     return out({ok:true,changes,order:orderView(await env.DB.prepare('SELECT * FROM orders WHERE public_id=?').bind(id).first(),true)});
   }
+  if(p==='/api/admin/order-communication-confirm'&&m==='POST'){
+    const b=await body(req),id=text(b.id,30);
+    if(!await env.DB.prepare('SELECT public_id FROM orders WHERE public_id=?').bind(id).first())return fail('Ordine non trovato',404);
+    await ensureCommunicationSchema(env.DB);
+    await env.DB.prepare("INSERT INTO order_communications(order_id,last_confirmed_at) VALUES(?,?) ON CONFLICT(order_id) DO UPDATE SET last_confirmed_at=excluded.last_confirmed_at").bind(id,utcNow()).run();
+    await event(env.DB,id,'customer_notified',null,'WhatsApp: conferma manuale operatore');
+    return out({ok:true});
+  }
   if(p==='/api/admin/order-changes'&&m==='GET'){
-    const id=text(url.searchParams.get('id'),30),o=await env.DB.prepare('SELECT whatsapp_sent_at FROM orders WHERE public_id=?').bind(id).first();
+    const id=text(url.searchParams.get('id'),30),o=await env.DB.prepare('SELECT public_id FROM orders WHERE public_id=?').bind(id).first();
     if(!o)return fail('Ordine non trovato',404);
-    const rows=(await env.DB.prepare("SELECT event_type,old_value,new_value,created_at FROM order_events WHERE order_id=? AND event_type IN ('order_edited','rescheduled','delivery_route_set') AND (? IS NULL OR created_at>=?) ORDER BY id ASC LIMIT 40").bind(id,o.whatsapp_sent_at,o.whatsapp_sent_at).all()).results;
+    await ensureCommunicationSchema(env.DB);
+    const ack=await env.DB.prepare('SELECT last_confirmed_at FROM order_communications WHERE order_id=?').bind(id).first();
+    const rows=(await env.DB.prepare("SELECT event_type,old_value,new_value,created_at FROM order_events WHERE order_id=? AND event_type IN ('order_edited','rescheduled','delivery_route_set') AND (? IS NULL OR created_at>?) ORDER BY id ASC LIMIT 40").bind(id,ack?.last_confirmed_at||null,ack?.last_confirmed_at||null).all()).results;
     const changes=[];
     for(const ev of rows){
       if(ev.event_type==='order_edited'){const p=parse(ev.new_value,{});for(const line of p.changes||[])changes.push(text(line,240));}
@@ -432,7 +458,8 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
   if(p==='/api/admin/alerts'&&m==='GET'){
     const now=localParts();
     const pending=(await env.DB.prepare("SELECT public_id,customer_name,created_at,pickup_date,pickup_time FROM orders WHERE status='pending' ORDER BY created_at ASC LIMIT 100").all()).results;
-    const unnotified=(await env.DB.prepare("SELECT DISTINCT o.public_id,o.customer_name FROM order_events e JOIN orders o ON o.public_id=e.order_id WHERE e.event_type IN ('order_edited','rescheduled','delivery_route_set') AND o.status IN ('pending','accepted','preparing','ready') AND (o.whatsapp_sent_at IS NULL OR e.created_at>o.whatsapp_sent_at) ORDER BY o.public_id LIMIT 100").all()).results;
+    await ensureCommunicationSchema(env.DB);
+    const unnotified=(await env.DB.prepare("SELECT DISTINCT o.public_id,o.customer_name FROM order_events e JOIN orders o ON o.public_id=e.order_id LEFT JOIN order_communications cm ON cm.order_id=o.public_id WHERE e.event_type IN ('order_edited','rescheduled','delivery_route_set') AND o.status IN ('pending','accepted','preparing','ready') AND (cm.last_confirmed_at IS NULL OR e.created_at>cm.last_confirmed_at) ORDER BY o.public_id LIMIT 100").all()).results;
     const oldPending=pending.filter(x=>Date.now()-Date.parse(x.created_at)>8*60000);
     return out({pending_total:pending.length,pending_older_than_8_min:oldPending.length,pending_ids:oldPending.slice(0,10).map(x=>x.public_id),uncommunicated_changes:unnotified.length,uncommunicated_ids:unnotified.slice(0,10).map(x=>x.public_id),checked_at:now.date+' '+now.time});
   }
