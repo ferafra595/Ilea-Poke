@@ -360,16 +360,47 @@ function showIngredientEditor(existing=null,selectedCategory=''){
 }
 function renderIngredients(){
  const all=cfg.categories.flatMap(c=>c.ingredients.map(i=>({...i,category:c.name,category_id:c.id})));
- $('#view').innerHTML=`<div class="ops-top"><div><div class="eyebrow">MENÙ E DISPONIBILITÀ</div><h2>Ingredienti</h2><p class="muted">Gestisci ingredienti, allergeni, foto e disponibilità.</p></div><button class="btn" id="ingredientCreateTop">＋ Nuovo ingrediente</button></div><div class="admin-card filters"><div class="field grow"><label>Cerca ingrediente</label><input id="ingredientSearch" placeholder="Cerca per nome…"></div><div class="field"><label>Disponibilità</label><select id="ingredientFilter"><option value="all">Tutti</option><option value="yes">Disponibili</option><option value="no">Esauriti</option></select></div><span class="muted" id="ingredientCount"></span></div><div id="ingredientResults"></div>`;
+ $('#view').innerHTML=`<div class="ops-top"><div><div class="eyebrow">MENÙ E DISPONIBILITÀ</div><h2>Ingredienti</h2><p class="muted">Gestisci ingredienti, allergeni, foto, disponibilità e ordine di visualizzazione anche nella homepage.</p></div><button class="btn" id="ingredientCreateTop">＋ Nuovo ingrediente</button></div><div class="admin-card filters"><div class="field grow"><label>Cerca ingrediente</label><input id="ingredientSearch" placeholder="Cerca per nome…"></div><div class="field"><label>Disponibilità</label><select id="ingredientFilter"><option value="all">Tutti</option><option value="yes">Disponibili</option><option value="no">Esauriti</option></select></div><span class="muted" id="ingredientCount"></span></div><div id="ingredientResults"></div>`;
  $('#ingredientCreateTop').onclick=()=>showIngredientEditor();
  const paint=()=>{
   const term=$('#ingredientSearch').value.trim().toLowerCase(),type=$('#ingredientFilter').value;let count=0;
   $('#ingredientResults').innerHTML=cfg.categories.map(c=>{
    const items=c.ingredients.filter(i=>i.name.toLowerCase().includes(term)&&(type==='all'||(type==='yes'?Boolean(i.available):!i.available)));count+=items.length;
-   return `<section class="admin-card"><div class="row between"><h3>${esc(c.name)} <small class="muted">${items.length}</small></h3><span class="tag">${c.ingredients.filter(i=>i.available).length} disponibili</span></div><div class="ingredients">${items.map(i=>`<div class="ingredient ${!i.available?'muted-ingredient':''}"><div class="ingredient-identity">${ingredientPicture(i)}<div><strong>${esc(i.name)}</strong><div class="muted">${i.available?'Disponibile':'Esaurito'}${i.active?'':' · Nascosto'}</div></div></div><div class="ingredient-actions"><label class="switch"><input type="checkbox" data-available="${esc(i.id)}" ${i.available?'checked':''}> Disponibile</label><button class="btn small outline" data-edit="${esc(i.id)}">Modifica</button><label class="btn small light ingredient-upload-btn">Foto<input type="file" data-ingredient-file="${esc(i.id)}" accept="image/png,image/jpeg,image/webp" hidden></label><button class="btn small outline" data-remove-ingredient-file="${esc(i.id)}" title="Ripristina foto predefinita">↺ Foto</button></div></div>`).join('')}</div><button class="btn small light add-to-category" data-create-category="${esc(c.id)}">＋ Aggiungi in ${esc(c.name)}</button></section>`;
+   return `<section class="admin-card"><div class="row between"><h3>${esc(c.name)} <small class="muted">${items.length}</small></h3><span class="tag">${c.ingredients.filter(i=>i.available).length} disponibili</span></div><div class="ingredients">${items.map(i=>`<div class="ingredient ${!i.available?'muted-ingredient':''}"><div class="ingredient-identity">${ingredientPicture(i)}<div><strong>${esc(i.name)}</strong><div class="muted">${i.available?'Disponibile':'Esaurito'}${i.active?'':' · Nascosto'}</div></div></div><div class="ingredient-actions"><label class="switch"><input type="checkbox" data-available="${esc(i.id)}" ${i.available?'checked':''}> Disponibile</label><button class="btn small outline" data-edit="${esc(i.id)}">Modifica</button><button type="button" class="btn small light" data-move-ingredient="${esc(i.id)}" aria-label="Sposta ${esc(i.name)} prima o dopo un altro ingrediente">↕ Sposta</button><label class="btn small light ingredient-upload-btn">Foto<input type="file" data-ingredient-file="${esc(i.id)}" accept="image/png,image/jpeg,image/webp" hidden></label><button class="btn small outline" data-remove-ingredient-file="${esc(i.id)}" title="Ripristina foto predefinita">↺ Foto</button></div></div>`).join('')}</div><button class="btn small light add-to-category" data-create-category="${esc(c.id)}">＋ Aggiungi in ${esc(c.name)}</button></section>`;
   }).join('');$('#ingredientCount').textContent=count+' ingredienti';
   document.querySelectorAll('[data-create-category]').forEach(b=>b.onclick=()=>showIngredientEditor(null,b.dataset.createCategory));
   document.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>{const i=all.find(x=>x.id===b.dataset.edit);if(i)showIngredientEditor(i)});
+  document.querySelectorAll('[data-move-ingredient]').forEach(btn=>btn.onclick=()=>{
+    const source=all.find(i=>i.id===btn.dataset.moveIngredient);
+    const category=cfg.categories.find(c=>c.id===source?.category_id);
+    if(!source||!category)return;
+    const targets=category.ingredients.filter(i=>i.id!==source.id);
+    if(!targets.length){flash('Aggiungi almeno un altro ingrediente alla categoria per poterlo spostare.');return;}
+    const dlg=document.createElement('dialog');dlg.className='ilea-dialog ingredient-move-dialog';
+    dlg.innerHTML=`<div class="dialog-head"><div><div class="eyebrow">ORDINE INGREDIENTI</div><h2>Sposta ${esc(source.name)}</h2></div><button type="button" class="btn small light" data-cancel-move>✕</button></div>
+     <p class="muted">Scegli un ingrediente della stessa categoria. Il nuovo ordine comparirà anche nel configuratore del sito.</p>
+     <div class="field"><label for="ingredientMoveTarget">Posiziona rispetto a</label><select id="ingredientMoveTarget">${targets.map(i=>`<option value="${esc(i.id)}">${esc(i.name)}</option>`).join('')}</select></div>
+     <div class="ingredient-move-actions"><button type="button" class="btn outline" data-move-position="before">↑ Prima di</button><button type="button" class="btn" data-move-position="after">↓ Dopo</button></div>
+     <p class="muted" id="moveIngredientFeedback" role="status"></p>`;
+    document.body.appendChild(dlg);
+    dlg.querySelector('[data-cancel-move]').onclick=()=>dlg.close();
+    dlg.addEventListener('close',()=>dlg.remove(),{once:true});
+    dlg.querySelectorAll('[data-move-position]').forEach(button=>button.onclick=async()=>{
+      const feedback=dlg.querySelector('#moveIngredientFeedback'),position=button.dataset.movePosition,target_id=dlg.querySelector('#ingredientMoveTarget').value;
+      dlg.querySelectorAll('button').forEach(x=>x.disabled=true);
+      feedback.textContent='Salvataggio nuovo ordine…';
+      try{
+        await api('/api/admin/ingredient-reorder',{method:'POST',body:JSON.stringify({id:source.id,target_id,position})});
+        const term=$('#ingredientSearch')?.value||'',availability=$('#ingredientFilter')?.value||'all';
+        await loadBootstrap();
+        dlg.close();renderIngredients();
+        $('#ingredientSearch').value=term;$('#ingredientFilter').value=availability;
+        $('#ingredientSearch').dispatchEvent(new Event('input'));
+        flash('Ordine aggiornato: la modifica è visibile anche sul sito.');
+      }catch(e){dlg.querySelectorAll('button').forEach(x=>x.disabled=false);feedback.textContent=e.message;}
+    });
+    dlg.showModal();
+  });
   document.querySelectorAll('[data-available]').forEach(input=>input.onchange=async()=>{input.disabled=true;try{await api('/api/admin/ingredient',{method:'POST',body:JSON.stringify({id:input.dataset.available,available:input.checked})});await loadBootstrap();renderIngredients();flash('Disponibilità aggiornata');}catch(e){input.checked=!input.checked;input.disabled=false;flash(e.message);}});
   document.querySelectorAll('[data-ingredient-file]').forEach(input=>input.onchange=async()=>{const file=input.files?.[0];if(!file)return;try{const encoded=await optimizeImage(file,'ingredient');await api('/api/admin/ingredient-image',{method:'POST',body:JSON.stringify({id:input.dataset.ingredientFile,...encoded})});await loadBootstrap();renderIngredients();flash('Foto salvata');}catch(e){flash(e.message);}});
   document.querySelectorAll('[data-remove-ingredient-file]').forEach(btn=>btn.onclick=async()=>{try{await api('/api/admin/ingredient-image',{method:'DELETE',body:JSON.stringify({id:btn.dataset.removeIngredientFile})});await loadBootstrap();renderIngredients();flash('Foto originale ripristinata');}catch(e){flash(e.message);}});
