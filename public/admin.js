@@ -291,7 +291,7 @@ function openManualOrder(preset=null,editOrder=null){
    const result=await api(editOrder?'/api/admin/order-edit':'/api/admin/manual-order',{method:'POST',body:JSON.stringify(payload)});
    modal.close();
    if(editOrder){flash(result.unchanged?'Nessuna variazione da salvare':`Ordine modificato: ${result.changes?.length||0} variazioni registrate. Avvisa il cliente su WhatsApp.`);}
-   else flash(`Ordine ${result.id} creato · ${eur(result.total_cents)}`);
+   else flash(`Ordine ${result.id} creato · ${eur(result.total_cents)}`+(result.recovery_ready===false?' · ATTENZIONE: codice cliente non generato, verifica la scheda Clienti.':''));
    date='all';filter='all';await fetchOrders();}
   catch(err){inside('#manualError').textContent=err.message;await refreshManualSlots();}finally{submitting=false;button.disabled=false;}
  };
