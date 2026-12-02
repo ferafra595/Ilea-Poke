@@ -1,7 +1,7 @@
 import {downloadReportPdf} from './pdf-export.js';
 const reportLabel=k=>({orders:'Ordini ricevuti',bowls:'Poké ordinate',requested_cents:'Valore ordini validi',paid_cents:'Incassi registrati',delivered:'Ordini consegnati',not_delivered:'Non consegnati',pending:'In attesa',accepted:'Confermati / in preparazione',cancelled:'Annullati',rejected:'Rifiutati',no_show:'Non ritirati',unique_customers:'Clienti unici',repeat_customers:'Clienti ricorrenti nel periodo',valid_bowls:'Poké in ordini validi',delivered_bowls:'Poké consegnati',sauce_extra_cents:'Supplementi salse',other_extra_cents:'Altri supplementi',uncollected_overdue:'In ritardo',unpaid_delivered:'Consegnati da incassare',whatsapp_opened:'WhatsApp aperti',excess_cents:'Extra',delivery_fees_charged_cents:'Contributi domicilio'})[k]||k.replaceAll('_',' ');
 const $=s=>document.querySelector(s);const eur=c=>(c/100).toLocaleString('it-IT',{style:'currency',currency:'EUR'});const esc=s=>String(s??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
-let quickView='all',lastRenderSignature='',pendingOrderCount=0;
+let quickView='all',lastRenderSignature='',pendingOrderCount=0,refreshAgain=false;
 let cfg=null,orders=[],section='orders',date=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Rome',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()),filter='all',refreshing=false,lastIds=new Set(),initialized=false,notifySound=false;
 async function api(path,opts={}){const r=await fetch(path,{credentials:'same-origin',...opts,headers:{'content-type':'application/json',...(opts.headers||{})}});let j;try{j=await r.json()}catch{throw Error('Risposta del server non valida');}if(!r.ok){if(r.status===401&&path!=='/api/admin/login'&&path!=='/api/admin/me'){document.querySelector('#dashboard')?.classList.add('hidden');document.querySelector('#login')?.classList.remove('hidden');}throw Error(j.error||'Errore server');}return j;}
 function flash(msg){const t=$('#toast');t.textContent=msg;t.classList.remove('hidden');setTimeout(()=>t.classList.add('hidden'),4000);}
@@ -12,7 +12,7 @@ function statusLabel(x){return {pending:'In attesa',accepted:'Confermato',prepar
 function statusClass(x){return x==='pending'?'warn':x==='accepted'||x==='ready'||x==='completed'?'success':x==='rejected'||x==='cancelled'||x==='no_show'?'danger-tag':'';}
 function playAlert(){try{const ctx=new (window.AudioContext||window.webkitAudioContext)();const osc=ctx.createOscillator(),gain=ctx.createGain();osc.type='sine';osc.frequency.value=830;gain.gain.value=.09;osc.connect(gain);gain.connect(ctx.destination);osc.start();osc.stop(ctx.currentTime+.17);osc.onended=()=>ctx.close();}catch{}}
 async function fetchOrders(initial=false,force=false){
- if(refreshing)return;
+ if(refreshing){if(force)refreshAgain=true;return;}
  refreshing=true;
  try{
   const requestDate=date,requestFilter=filter;
@@ -44,7 +44,7 @@ async function fetchOrders(initial=false,force=false){
     if(!initial&&oldScroll>0)requestAnimationFrame(()=>window.scrollTo({top:oldScroll,behavior:'instant'}));
   }
  }catch(e){flash(e.message);}
- finally{refreshing=false;}
+ finally{refreshing=false;if(refreshAgain){refreshAgain=false;queueMicrotask(()=>fetchOrders(false,true));}}
 }
 function ensurePrintNav(){
  const nav=$('#nav');if(!nav||nav.querySelector('[data-section="print"]'))return;
