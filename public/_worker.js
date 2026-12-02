@@ -111,13 +111,16 @@ async function ensurePrintSchema(db){
  const cols=(await db.prepare("PRAGMA table_info(print_jobs)").all()).results;
  if(!cols.some(x=>x.name==='snapshot_json'))await db.prepare("ALTER TABLE print_jobs ADD COLUMN snapshot_json TEXT").run();
 }
+async function printRevision(o){
+ return 'content-'+(await hash([o.items_json,o.pickup_date,o.pickup_time,o.notes,o.total_cents,o.fulfillment_type,o.delivery_address_json].join('|'))).slice(0,28);
+}
 async function queuePrint(db,id){
  await ensurePrintSchema(db);
  const o=await db.prepare("SELECT * FROM orders WHERE public_id=?").bind(id).first();
  if(!o||!['accepted','preparing','ready','completed'].includes(o.status))return false;
- const snapshot=JSON.stringify(orderView(o,true));
- const r=await db.prepare('INSERT OR IGNORE INTO print_jobs(order_id,revision,snapshot_json) VALUES(?,?,?)').bind(id,o.updated_at,snapshot).run();
- if(r.meta?.changes)await db.prepare("UPDATE print_jobs SET status='cancelled',updated_at=? WHERE order_id=? AND id<>(SELECT id FROM print_jobs WHERE order_id=? AND revision=?) AND status='queued'").bind(utcNow(),id,id,o.updated_at).run();
+ const revision=await printRevision(o),snapshot=JSON.stringify(orderView(o,true));
+ const r=await db.prepare('INSERT OR IGNORE INTO print_jobs(order_id,revision,snapshot_json) VALUES(?,?,?)').bind(id,revision,snapshot).run();
+ if(r.meta?.changes)await db.prepare("UPDATE print_jobs SET status='cancelled',updated_at=? WHERE order_id=? AND id<>(SELECT id FROM print_jobs WHERE order_id=? AND revision=?) AND status='queued'").bind(utcNow(),id,id,revision).run();
  return Boolean(r.meta?.changes);
 }
 
@@ -532,16 +535,16 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
   }
   if(p==='/api/admin/print-queue'&&m==='GET'){
     try{await ensurePrintSchema(env.DB);}catch(e){console.error('print/schema',e);return fail('Archivio stampa D1 non disponibile.',503);}
-    const rows=(await env.DB.prepare("SELECT j.id,j.order_id,j.revision,j.status,j.created_at,j.printed_at,j.snapshot_json,o.status AS order_status,o.updated_at AS current_revision,o.customer_name,o.pickup_date,o.pickup_time,o.items_json,o.total_cents FROM print_jobs j JOIN orders o ON o.public_id=j.order_id ORDER BY j.id DESC LIMIT 200").all()).results;
-    return out({jobs:rows.map(j=>({...j,bowls:bowlCount(parse(j.snapshot_json?parse(j.snapshot_json,{}).items:parse(j.items_json,[]))),stale:j.revision!==j.current_revision,items_json:undefined,snapshot_json:undefined})),device_connected:false,device_message:'Nessuna stampante associata. La coda conserva le comande, ma non effettua stampe automatiche.'});
+    const rows=(await env.DB.prepare("SELECT j.id,j.order_id,j.revision,j.status,j.created_at,j.printed_at,j.snapshot_json,o.status AS order_status,o.items_json AS current_items,o.notes AS current_notes,o.fulfillment_type AS current_type,o.delivery_address_json AS current_address,o.customer_name,o.pickup_date,o.pickup_time,o.items_json,o.total_cents FROM print_jobs j JOIN orders o ON o.public_id=j.order_id ORDER BY j.id DESC LIMIT 200").all()).results;
+    return out({jobs:await Promise.all(rows.map(async j=>({...j,bowls:bowlCount(parse(j.snapshot_json?parse(j.snapshot_json,{}).items:parse(j.items_json,[]))),stale:j.revision!==await printRevision({items_json:j.current_items,pickup_date:j.pickup_date,pickup_time:j.pickup_time,notes:j.current_notes,total_cents:j.total_cents,fulfillment_type:j.current_type,delivery_address_json:j.current_address}),items_json:undefined,snapshot_json:undefined}))),device_connected:false,device_message:'Nessuna stampante associata. La coda conserva le comande, ma non effettua stampe automatiche.'});
   }
   if(p==='/api/admin/print-snapshot'&&m==='GET'){
     const id=num(url.searchParams.get('job_id'),1,1000000000,0);
     if(!id)return fail('Identificativo stampa non valido',400);
     await ensurePrintSchema(env.DB);
-    const row=await env.DB.prepare("SELECT j.status,j.revision,j.snapshot_json,o.updated_at,o.status AS order_status FROM print_jobs j JOIN orders o ON o.public_id=j.order_id WHERE j.id=?").bind(id).first();
+    const row=await env.DB.prepare("SELECT j.status,j.revision,j.snapshot_json,o.* FROM print_jobs j JOIN orders o ON o.public_id=j.order_id WHERE j.id=?").bind(id).first();
     if(!row)return fail('Comanda non trovata',404);
-    if(row.status==='cancelled'||row.revision!==row.updated_at)return fail('Comanda superata: crea una nuova stampa dall’ordine aggiornato',409);
+    if(row.status==='cancelled'||row.revision!==await printRevision(row))return fail('Comanda superata: crea una nuova stampa dall’ordine aggiornato',409);
     if(!row.snapshot_json)return fail('Comanda precedente senza copia salvata. Ristampa dalla scheda ordine.',409);
     return out({order:parse(row.snapshot_json,{})});
   }
@@ -555,9 +558,9 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
     const b=await body(req),id=num(b.job_id,1,1000000000,0),status=b.status;
     if(!id||!['printed','queued','cancelled'].includes(status))return fail('Comanda o stato non valido',400);
     await ensurePrintSchema(env.DB);
-    const row=await env.DB.prepare('SELECT j.revision,j.status,o.updated_at AS current_revision FROM print_jobs j JOIN orders o ON o.public_id=j.order_id WHERE j.id=?').bind(id).first();
+    const row=await env.DB.prepare('SELECT j.revision,j.status,o.* FROM print_jobs j JOIN orders o ON o.public_id=j.order_id WHERE j.id=?').bind(id).first();
     if(!row)return fail('Comanda non trovata',404);
-    if(status==='printed'&&(row.status==='cancelled'||row.revision!==row.current_revision))return fail('Non puoi segnare stampata una comanda superata',409);
+    if(status==='printed'&&(row.status==='cancelled'||row.revision!==await printRevision(row)))return fail('Non puoi segnare stampata una comanda superata',409);
     const r=await env.DB.prepare("UPDATE print_jobs SET status=?,printed_at=CASE WHEN ?='printed' THEN ? ELSE NULL END,updated_at=? WHERE id=?").bind(status,status,utcNow(),utcNow(),id).run();
     if(!r.meta?.changes)return fail('Comanda non trovata',404);
     return out({ok:true});
