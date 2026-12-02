@@ -139,8 +139,8 @@ async function ensureCustomerRecovery(db,phone,secret){
  return {created:Boolean(r.meta?.changes)};
 }
 async function saveRecoveryForOrder(env,phone){
- try{await ensureCustomerRecovery(env.DB,phone,env.SESSION_SECRET);}
- catch(e){console.error('customer-recovery/order',e);}
+ try{await ensureCustomerRecovery(env.DB,phone,env.SESSION_SECRET);return true;}
+ catch(e){console.error('customer-recovery/order',e);return false;}
 }
 function makeDeliveryPlan(rows,order,gap,nowMinutes=null){const priority=new Map(order.map((z,i)=>[z.id,Number(z.sort_order??i)]));const sorted=[...rows].sort((a,b)=>a.pickup_time.localeCompare(b.pickup_time)||(priority.get(a.delivery_zone_id)??999)-(priority.get(b.delivery_zone_id)??999)||a.created_at.localeCompare(b.created_at));let prev=-gap;return sorted.map((o,i)=>{const requested=minOf(o.pickup_time);const eta=Math.max(requested,prev+gap,nowMinutes??0);prev=eta;return {...o,estimated_time:clock(eta%1440),next_day:eta>=1440,sequence:i+1,delay_minutes:eta-requested};});}
 function slotsFor(date,s,counts){if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||new Date(date+'T12:00:00Z').toISOString().slice(0,10)!==date)return [];
@@ -542,9 +542,9 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
     const id=num(url.searchParams.get('job_id'),1,1000000000,0);
     if(!id)return fail('Identificativo stampa non valido',400);
     await ensurePrintSchema(env.DB);
-    const row=await env.DB.prepare("SELECT j.status,j.revision,j.snapshot_json,o.* FROM print_jobs j JOIN orders o ON o.public_id=j.order_id WHERE j.id=?").bind(id).first();
+    const row=await env.DB.prepare("SELECT j.status AS print_status,j.revision,j.snapshot_json,o.* FROM print_jobs j JOIN orders o ON o.public_id=j.order_id WHERE j.id=?").bind(id).first();
     if(!row)return fail('Comanda non trovata',404);
-    if(row.status==='cancelled'||row.revision!==await printRevision(row))return fail('Comanda superata: crea una nuova stampa dall’ordine aggiornato',409);
+    if(row.print_status==='cancelled'||row.revision!==await printRevision(row))return fail('Comanda superata: crea una nuova stampa dall’ordine aggiornato',409);
     if(!row.snapshot_json)return fail('Comanda precedente senza copia salvata. Ristampa dalla scheda ordine.',409);
     return out({order:parse(row.snapshot_json,{})});
   }
@@ -558,9 +558,9 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
     const b=await body(req),id=num(b.job_id,1,1000000000,0),status=b.status;
     if(!id||!['printed','queued','cancelled'].includes(status))return fail('Comanda o stato non valido',400);
     await ensurePrintSchema(env.DB);
-    const row=await env.DB.prepare('SELECT j.revision,j.status,o.* FROM print_jobs j JOIN orders o ON o.public_id=j.order_id WHERE j.id=?').bind(id).first();
+    const row=await env.DB.prepare('SELECT j.revision,j.status AS print_status,o.* FROM print_jobs j JOIN orders o ON o.public_id=j.order_id WHERE j.id=?').bind(id).first();
     if(!row)return fail('Comanda non trovata',404);
-    if(status==='printed'&&(row.status==='cancelled'||row.revision!==await printRevision(row)))return fail('Non puoi segnare stampata una comanda superata',409);
+    if(status==='printed'&&(row.print_status==='cancelled'||row.revision!==await printRevision(row)))return fail('Non puoi segnare stampata una comanda superata',409);
     const r=await env.DB.prepare("UPDATE print_jobs SET status=?,printed_at=CASE WHEN ?='printed' THEN ? ELSE NULL END,updated_at=? WHERE id=?").bind(status,status,utcNow(),utcNow(),id).run();
     if(!r.meta?.changes)return fail('Comanda non trovata',404);
     return out({ok:true});
