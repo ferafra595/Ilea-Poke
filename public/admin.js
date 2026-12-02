@@ -291,7 +291,7 @@ function openManualOrder(preset=null,editOrder=null){
  };
  drawWizard();renderCart();refreshManualSlots();
 }
-async function changeStatus(id,status){if(['rejected','cancelled','no_show'].includes(status)&&!confirm(`Confermi ${status==='no_show'?'il mancato ritiro':status==='rejected'?'il rifiuto':'l’annullamento'} dell’ordine ${id}?`))return;try{await api('/api/admin/order-status',{method:'POST',body:JSON.stringify({id,status})});flash('Ordine aggiornato');await fetchOrders();}catch(e){flash(e.message);}}
+async function changeStatus(id,status){if(['rejected','cancelled','no_show'].includes(status)&&!confirm(`Confermi ${status==='no_show'?'il mancato ritiro':status==='rejected'?'il rifiuto':'l’annullamento'} dell’ordine ${id}?`))return;try{const result=await api('/api/admin/order-status',{method:'POST',body:JSON.stringify({id,status})});flash(result.print_queue_warning|| (status==='accepted'&&result.print_queued?'Ordine accettato e comanda aggiunta al Centro stampa.':'Ordine aggiornato'));await fetchOrders(false,true);}catch(e){flash(e.message);}}
 async function markPayment(id){if(!confirm('Confermi di aver incassato il pagamento al ritiro?'))return;try{await api('/api/admin/order-payment',{method:'POST',body:JSON.stringify({id})});flash('Pagamento registrato');await fetchOrders();}catch(e){flash(e.message);}}
 async function markWhatsapp(id){
  const o=orders.find(x=>x.id===id);if(!o)return;
@@ -501,7 +501,7 @@ async function renderPrintCenter(){
  <div class="notice">⚠️ Stampante non ancora collegata: le comande possono essere accodate e stampate manualmente dal browser, ma <strong>non</strong> partono automaticamente verso una stampante Ethernet.</div>
  <div class="admin-card"><h3>Accodamento alla conferma</h3><label class="row"><input type="checkbox" id="printQueueOnAccept"> <span>Crea automaticamente una comanda in coda quando accetto un ordine (nessuna stampa fisica)</span></label><p class="muted">Quando modifichi un ordine già accettato, viene accodata una nuova versione. Controlla prima di ristampare.</p><button id="savePrintSettings" class="btn small">Salva impostazione</button></div>
  <div class="admin-card"><h3>Comande in coda</h3><div id="printQueueList">Caricamento…</div></div>`;
- const checkbox=$('#printQueueOnAccept');checkbox.checked=cfg.settings.print_queue_on_accept==='true';
+ const checkbox=$('#printQueueOnAccept');checkbox.checked=cfg.settings.print_queue_on_accept!=='false';
  $('#savePrintSettings').onclick=async()=>{try{await api('/api/admin/print-settings',{method:'POST',body:JSON.stringify({queue_on_accept:checkbox.checked})});cfg.settings.print_queue_on_accept=String(checkbox.checked);flash('Impostazione coda salvata');}catch(e){flash(e.message);}};
  const load=async()=>{const el=$('#printQueueList');if(!el)return;try{
  const r=await api('/api/admin/print-queue');if(!el.isConnected)return;
