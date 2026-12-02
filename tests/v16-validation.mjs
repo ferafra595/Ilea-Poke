@@ -54,3 +54,24 @@ test('editor, WhatsApp, stampante e avvisi sono collegati',()=>{
  assert.ok(worker.includes('print_queue_on_accept'));
  assert.ok(app.includes('checkoutReviewTotal'));
 });
+
+
+test('mobile: cinque voci con menu Altro e niente refresh DOM quando invariato',()=>{
+ const css=readFileSync(new URL('../public/styles.css',import.meta.url),'utf8');
+ assert.ok(admin.includes('ensureMobileNav()'));
+ assert.ok(admin.includes('data-section="more"'));
+ assert.ok(admin.includes('signature!==lastRenderSignature'));
+ assert.ok(css.includes('#nav.sidenav>button[data-section="more"]'));
+ assert.ok(css.includes('overflow:hidden!important'));
+});
+test('ordini pendenti prima dei confermati, KPI filtrabili, senza pannello giri',()=>{
+ assert.ok(admin.includes("o.status==='pending'?0"));
+ assert.ok(admin.includes('data-quick-view'));
+ assert.ok(admin.includes('quickView=btn.dataset.quickView'));
+ assert.ok(!admin.includes('<h3>Consegne da organizzare</h3>'));
+});
+test('l’accettazione accoda per impostazione predefinita e segnala eventuali errori',()=>{
+ assert.ok(worker.includes("print_queue_on_accept!=='false'"));
+ assert.ok(worker.includes('print_queue_warning'));
+ assert.ok(admin.includes('result.print_queued'));
+});
