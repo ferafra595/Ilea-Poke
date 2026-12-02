@@ -2,11 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {webcrypto} from 'node:crypto';
+import {phonePickerMarkup,initPhonePicker,getPhonePickerValue} from '../public/phone-prefix.js';
 
 const worker=readFileSync(new URL('../public/_worker.js',import.meta.url),'utf8');
 const admin=readFileSync(new URL('../public/admin.js',import.meta.url),'utf8');
 const app=readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
-const lib=new Function('crypto',worker.replace('export default {','const workerDefault = {')+';return {computeItems,slotAcceptable,orderEditChanges,recoveryCode};')(webcrypto);
+const lib=new Function('crypto',worker.replace('export default {','const workerDefault = {')+';return {computeItems,slotAcceptable,orderEditChanges,recoveryCode,normalizePhone,customerPhoneKey};')(webcrypto);
 const categories=[
  {id:'base',name:'Base',selection_mode:'single',included_count:1,extra_cents:0,ingredients:[{id:'riso',name:'Riso sushi',active:true,available:true,allergens:[]}]},
  {id:'proteine',name:'Proteine',selection_mode:'multi',included_count:2,extra_cents:300,ingredients:[{id:'salmone',name:'Salmone',active:true,available:true,allergens:[]},{id:'tonno',name:'Tonno',active:true,available:true,allergens:[]}]},
@@ -131,4 +132,46 @@ test('ordine: badge da avvisare e avvisato collegati alla conferma persistente',
  assert.ok(admin.includes('! Da avvisare'));
  assert.ok(admin.includes('✓ Avvisato'));
  assert.ok(admin.includes('order.needs_customer_notice=false'));
+});
+
+
+test('prefissi internazionali condivisi da checkout, recupero e ordine Admin',()=>{
+ assert.ok(app.includes("phonePickerMarkup('phone')"));
+ assert.ok(app.includes("phonePickerMarkup('reorderPhone')"));
+ assert.ok(admin.includes("phonePickerMarkup('manualPhone')"));
+ assert.ok(app.includes("getPhonePickerValue(document,'phone')"));
+ assert.ok(app.includes("getPhonePickerValue(box,'reorderPhone')"));
+ assert.ok(admin.includes("getPhonePickerValue(modal,'manualPhone')"));
+ const html=phonePickerMarkup('clientPhone');
+ assert.ok(html.includes('value="39" selected'));
+ assert.ok(html.includes('value="41"'));
+ assert.ok(html.includes('value="44"'));
+ assert.ok(html.includes('value="other"'));
+});
+test('numeri esteri mantengono il proprio prefisso senza essere associati all’Italia',()=>{
+ assert.equal(lib.normalizePhone('+393331234567'),'+393331234567');
+ assert.equal(lib.normalizePhone('+41791234567'),'+41791234567');
+ assert.equal(lib.normalizePhone('+3581234567'),'+3581234567');
+ assert.equal(lib.normalizePhone('+12025550180'),'+12025550180');
+ assert.equal(lib.normalizePhone('3331234567'),'+393331234567');
+ assert.equal(lib.customerPhoneKey('+3581234567'),'3581234567');
+ assert.equal(lib.customerPhoneKey('+393331234567'),'393331234567');
+ assert.notEqual(lib.customerPhoneKey('+41791234567'),lib.customerPhoneKey('+393331234567'));
+});
+test('selettore prepara numero completo per nuovo cliente e caricamento cliente esistente',()=>{
+ const make=(initial='')=>{
+  const picker={value:'39',onchange:null},custom={value:'',required:false,classList:{toggle(){}}},local={value:initial};
+  const els={'#clientPhonePrefix':picker,'#clientPhoneCustomPrefix':custom,'#clientPhone':local};
+  return {root:{querySelector:selector=>els[selector]},picker,custom,local};
+ };
+ const swiss=make();
+ initPhonePicker(swiss.root,'clientPhone','+41791234567');
+ assert.equal(swiss.picker.value,'41');assert.equal(swiss.local.value,'791234567');
+ assert.equal(getPhonePickerValue(swiss.root,'clientPhone'),'+41791234567');
+ const italy=make('3331234567');
+ assert.equal(getPhonePickerValue(italy.root,'clientPhone'),'+393331234567');
+ const custom=make('123456789');
+ custom.picker.value='other';custom.custom.value='+995';
+ assert.equal(getPhonePickerValue(custom.root,'clientPhone'),'+995123456789');
+ assert.throws(()=>getPhonePickerValue(make('12').root,'clientPhone'),/numero WhatsApp valido/);
 });
