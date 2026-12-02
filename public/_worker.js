@@ -52,10 +52,18 @@ function orderEditChanges(old,now){
 function slotAcceptable(used,qty,cap,grace,type){return qty>0 && used<cap && (type==='delivery'?used+qty<=cap:used+qty<=cap+grace);}
 async function usedBowls(db,date,time,exclude=''){const row=await db.prepare(`SELECT COALESCE(SUM(CAST(json_extract(j.value,'$.quantity') AS INTEGER)),0) AS bowls FROM orders o,json_each(o.items_json) j WHERE o.pickup_date=? AND o.pickup_time=? AND o.status IN ('pending','accepted','preparing','ready') AND o.public_id<>?`).bind(date,time,exclude).first();return Number(row?.bowls||0);}
 function customerPhoneKey(v){let digits=String(v||'').replace(/\D/g,'');if(digits.startsWith('00'))digits=digits.slice(2);if(digits.length===10&&digits[0]==='3')digits='39'+digits;return digits.length>=9?digits:'';}
+async function ensureCustomerRegistry(db){
+ await db.prepare("CREATE TABLE IF NOT EXISTS customer_registry(phone_key TEXT PRIMARY KEY,primary_name TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')))").run();
+}
 async function primaryCustomerName(db,phone,provided){
  const key=customerPhoneKey(phone),local=key.startsWith('39')?key.slice(2):key;
- const existing=await db.prepare("SELECT customer_name FROM orders WHERE REPLACE(REPLACE(REPLACE(phone,'+',''),' ',''),'-','') IN (?,?,?) ORDER BY created_at ASC,id ASC LIMIT 1").bind(key,local,'00'+key).first();
- return text(existing?.customer_name||provided,80);
+ if(!key)return text(provided,80);
+ await ensureCustomerRegistry(db);
+ const existing=await db.prepare("SELECT primary_name FROM customer_registry WHERE phone_key=?").bind(key).first();
+ if(existing)return existing.primary_name;
+ const first=await db.prepare("SELECT customer_name FROM orders WHERE REPLACE(REPLACE(REPLACE(phone,'+',''),' ',''),'-','') IN (?,?,?) ORDER BY created_at ASC,id ASC LIMIT 1").bind(key,local,'00'+key).first();
+ await db.prepare("INSERT OR IGNORE INTO customer_registry(phone_key,primary_name) VALUES(?,?)").bind(key,text(first?.customer_name||provided||'Cliente',80)).run();
+ return (await db.prepare("SELECT primary_name FROM customer_registry WHERE phone_key=?").bind(key).first()).primary_name;
 }
 
 // Customer recovery is an individual secret tied to the normalized phone, never to a browser.
@@ -85,6 +93,9 @@ function fromB64(s){const str=atob(s.replace(/-/g,'+').replace(/_/g,'/'));return
 async function openRecovery(cipher,secret){const [v,data]=String(cipher).split('.');const value=await crypto.subtle.decrypt({name:'AES-GCM',iv:fromB64(v)},await recoveryKey(secret),fromB64(data));return new TextDecoder().decode(value);}
 async function recoveryDigest(phone,code,secret){return hash('ilea-recovery-check-v1:'+phone+':'+tidyRecoveryCode(code)+':'+secret);}
 
+async function ensureCommunicationSchema(db){
+ await db.prepare("CREATE TABLE IF NOT EXISTS order_communications(order_id TEXT PRIMARY KEY,last_confirmed_at TEXT NOT NULL)").run();
+}
 async function ensurePrintSchema(db){
  await db.prepare(`CREATE TABLE IF NOT EXISTS print_jobs(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -94,14 +105,22 @@ async function ensurePrintSchema(db){
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   printed_at TEXT,
+  snapshot_json TEXT,
   UNIQUE(order_id,revision)
  )`).run();
+ const cols=(await db.prepare("PRAGMA table_info(print_jobs)").all()).results;
+ if(!cols.some(x=>x.name==='snapshot_json'))await db.prepare("ALTER TABLE print_jobs ADD COLUMN snapshot_json TEXT").run();
+}
+async function printRevision(o){
+ return 'content-'+(await hash([o.items_json,o.pickup_date,o.pickup_time,o.notes,o.total_cents,o.fulfillment_type,o.delivery_address_json].join('|'))).slice(0,28);
 }
 async function queuePrint(db,id){
  await ensurePrintSchema(db);
- const o=await db.prepare("SELECT public_id,updated_at,status FROM orders WHERE public_id=?").bind(id).first();
+ const o=await db.prepare("SELECT * FROM orders WHERE public_id=?").bind(id).first();
  if(!o||!['accepted','preparing','ready','completed'].includes(o.status))return false;
- const r=await db.prepare('INSERT OR IGNORE INTO print_jobs(order_id,revision) VALUES(?,?)').bind(id,o.updated_at).run();
+ const revision=await printRevision(o),snapshot=JSON.stringify(orderView(o,true));
+ const r=await db.prepare('INSERT OR IGNORE INTO print_jobs(order_id,revision,snapshot_json) VALUES(?,?,?)').bind(id,revision,snapshot).run();
+ if(r.meta?.changes)await db.prepare("UPDATE print_jobs SET status='cancelled',updated_at=? WHERE order_id=? AND id<>(SELECT id FROM print_jobs WHERE order_id=? AND revision=?) AND status='queued'").bind(utcNow(),id,id,revision).run();
  return Boolean(r.meta?.changes);
 }
 
@@ -120,8 +139,8 @@ async function ensureCustomerRecovery(db,phone,secret){
  return {created:Boolean(r.meta?.changes)};
 }
 async function saveRecoveryForOrder(env,phone){
- try{await ensureCustomerRecovery(env.DB,phone,env.SESSION_SECRET);}
- catch(e){console.error('customer-recovery/order',e);}
+ try{await ensureCustomerRecovery(env.DB,phone,env.SESSION_SECRET);return true;}
+ catch(e){console.error('customer-recovery/order',e);return false;}
 }
 function makeDeliveryPlan(rows,order,gap,nowMinutes=null){const priority=new Map(order.map((z,i)=>[z.id,Number(z.sort_order??i)]));const sorted=[...rows].sort((a,b)=>a.pickup_time.localeCompare(b.pickup_time)||(priority.get(a.delivery_zone_id)??999)-(priority.get(b.delivery_zone_id)??999)||a.created_at.localeCompare(b.created_at));let prev=-gap;return sorted.map((o,i)=>{const requested=minOf(o.pickup_time);const eta=Math.max(requested,prev+gap,nowMinutes??0);prev=eta;return {...o,estimated_time:clock(eta%1440),next_day:eta>=1440,sequence:i+1,delay_minutes:eta-requested};});}
 function slotsFor(date,s,counts){if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||new Date(date+'T12:00:00Z').toISOString().slice(0,10)!==date)return [];
@@ -210,8 +229,8 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
  if(!slotAcceptable(await usedBowls(env.DB,date,time),qty,cap,grace,type))return fail('Lo slot non ha posto per tutti i Poké richiesti. Scegli un altro orario.',409);
  const stmt=env.DB.prepare(`INSERT INTO orders(public_id,public_token,customer_name,phone,pickup_date,pickup_time,notes,items_json,total_cents,client_request_id,fulfillment_type,delivery_zone_id,delivery_address_json,delivery_fee_cents) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE ${BOWL_SUM} < ? AND ${BOWL_SUM} + ? <= ?`).bind(publicId,token,canonicalName,phone,date,time,notes,JSON.stringify(items),total+fee,requestId,type,zone?.id||null,address?JSON.stringify(address):null,fee,date,time,cap,date,time,qty,type==='delivery'?cap:cap+grace);
  let r;try{r=await stmt.run();}catch(ex){if(String(ex).includes('UNIQUE')){const prior=await env.DB.prepare('SELECT * FROM orders WHERE client_request_id=?').bind(requestId).first();if(prior)return out({id:prior.public_id,token:prior.public_token,status:prior.status,total_cents:prior.total_cents,date:prior.pickup_date,time:prior.pickup_time,fulfillment_type:prior.fulfillment_type||'pickup'});}throw ex;}if(!r.meta.changes)return fail('Questo orario si è appena esaurito. Scegline un altro.',409);
- await saveRecoveryForOrder(env,phone);
- await event(env.DB,publicId,'created',null,'pending');const email_status=await emailNewOrder(env,{public_id:publicId,customer_name:canonicalName,phone,pickup_date:date,pickup_time:time,total_cents:total+fee,fulfillment_type:type,delivery_address:address?`${address.street} ${address.number}, ${address.zip} ${address.city} (${zone.name})`:''});await env.DB.prepare('UPDATE orders SET email_status=? WHERE public_id=?').bind(email_status,publicId).run();return out({id:publicId,token,status:'pending',total_cents:total+fee,date,time,fulfillment_type:type,delivery_address:address},201);
+ const recoveryReady=await saveRecoveryForOrder(env,phone);
+ await event(env.DB,publicId,'created',null,'pending');const email_status=await emailNewOrder(env,{public_id:publicId,customer_name:canonicalName,phone,pickup_date:date,pickup_time:time,total_cents:total+fee,fulfillment_type:type,delivery_address:address?`${address.street} ${address.number}, ${address.zip} ${address.city} (${zone.name})`:''});await env.DB.prepare('UPDATE orders SET email_status=? WHERE public_id=?').bind(email_status,publicId).run();return out({id:publicId,token,status:'pending',total_cents:total+fee,date,time,fulfillment_type:type,delivery_address:address,recovery_ready:recoveryReady},201);
  }
  if(p==='/api/public/order-status'&&m==='GET'){const id=text(url.searchParams.get('id'),30),token=text(url.searchParams.get('token'),90);const o=await env.DB.prepare('SELECT * FROM orders WHERE public_id=? AND public_token=?').bind(id,token).first();return o?out(orderView(o)):fail('Ordine non trovato',404);}
  if(p==='/api/public/history'&&m==='POST'){
@@ -261,9 +280,9 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
     const cap=num(s.slot_capacity,1,500,20),grace=num(s.slot_pickup_grace_bowls,0,10,2),qty=bowlCount(items);
     if(!slotAcceptable(await usedBowls(env.DB,d,t),qty,cap,grace,type))return fail('Poké richiesti superiori alla capacità dello slot',409);
     const r=await env.DB.prepare(`INSERT INTO orders(public_id,public_token,customer_name,phone,pickup_date,pickup_time,notes,items_json,total_cents,status,email_status,fulfillment_type,delivery_zone_id,delivery_address_json,delivery_fee_cents) SELECT ?,?,?,?,?,?,?,?,?,'accepted','manual',?,?,?,? WHERE ${BOWL_SUM} < ? AND ${BOWL_SUM} + ? <= ?`).bind(id,crypto.randomUUID()+crypto.randomUUID(),canonicalName,phone,d,t,notes,JSON.stringify(items),total+fee,type,zone?.id||null,address?JSON.stringify(address):null,fee,d,t,cap,d,t,qty,type==='delivery'?cap:cap+grace).run();
-    if(!r.meta.changes)return fail('Lo slot ha raggiunto la capienza prevista',409);await saveRecoveryForOrder(env,phone);await event(env.DB,id,'created',null,'accepted');
+    if(!r.meta.changes)return fail('Lo slot ha raggiunto la capienza prevista',409);const recoveryReady=await saveRecoveryForOrder(env,phone);await event(env.DB,id,'created',null,'accepted');
     try{if(s.print_queue_on_accept!=='false')await queuePrint(env.DB,id);}catch(e){console.error('print/manual-order-queue',e);}
-    return out({ok:true,id,total_cents:total+fee,fulfillment_type:type},201);
+    return out({ok:true,id,total_cents:total+fee,fulfillment_type:type,recovery_ready:recoveryReady},201);
   }
   if(p==='/api/admin/delivery-zone'&&m==='POST'){
     const b=await body(req),name=text(b.name,70),id=text(b.id,60),fee=num(b.fee_cents,0,30000,-1),codes=text(b.postal_codes,140).replace(/\s/g,'');
@@ -311,10 +330,20 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
     try{if((await settings(env.DB)).print_queue_on_accept!=='false'&&old.status!=='pending')await queuePrint(env.DB,id);}catch(e){console.error('print/edit-queue',e);}
     return out({ok:true,changes,order:orderView(await env.DB.prepare('SELECT * FROM orders WHERE public_id=?').bind(id).first(),true)});
   }
+  if(p==='/api/admin/order-communication-confirm'&&m==='POST'){
+    const b=await body(req),id=text(b.id,30);
+    if(!await env.DB.prepare('SELECT public_id FROM orders WHERE public_id=?').bind(id).first())return fail('Ordine non trovato',404);
+    await ensureCommunicationSchema(env.DB);
+    await env.DB.prepare("INSERT INTO order_communications(order_id,last_confirmed_at) VALUES(?,?) ON CONFLICT(order_id) DO UPDATE SET last_confirmed_at=excluded.last_confirmed_at").bind(id,utcNow()).run();
+    await event(env.DB,id,'customer_notified',null,'WhatsApp: conferma manuale operatore');
+    return out({ok:true});
+  }
   if(p==='/api/admin/order-changes'&&m==='GET'){
-    const id=text(url.searchParams.get('id'),30),o=await env.DB.prepare('SELECT whatsapp_sent_at FROM orders WHERE public_id=?').bind(id).first();
+    const id=text(url.searchParams.get('id'),30),o=await env.DB.prepare('SELECT public_id FROM orders WHERE public_id=?').bind(id).first();
     if(!o)return fail('Ordine non trovato',404);
-    const rows=(await env.DB.prepare("SELECT event_type,old_value,new_value,created_at FROM order_events WHERE order_id=? AND event_type IN ('order_edited','rescheduled','delivery_route_set') AND (? IS NULL OR created_at>=?) ORDER BY id ASC LIMIT 40").bind(id,o.whatsapp_sent_at,o.whatsapp_sent_at).all()).results;
+    await ensureCommunicationSchema(env.DB);
+    const ack=await env.DB.prepare('SELECT last_confirmed_at FROM order_communications WHERE order_id=?').bind(id).first();
+    const rows=(await env.DB.prepare("SELECT event_type,old_value,new_value,created_at FROM order_events WHERE order_id=? AND event_type IN ('order_edited','rescheduled','delivery_route_set') AND (? IS NULL OR created_at>?) ORDER BY id ASC LIMIT 40").bind(id,ack?.last_confirmed_at||null,ack?.last_confirmed_at||null).all()).results;
     const changes=[];
     for(const ev of rows){
       if(ev.event_type==='order_edited'){const p=parse(ev.new_value,{});for(const line of p.changes||[])changes.push(text(line,240));}
@@ -415,8 +444,15 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
     catch(e){console.error('recovery/code-decrypt',e);return fail('REC-06: codice esistente non decifrabile. Verifica SESSION_SECRET e contatta il supporto.',409);}
   }
   if(p==='/api/admin/customers'&&m==='GET'){
+    await ensureCustomerRegistry(env.DB);
     const all=(await env.DB.prepare(`SELECT phone,customer_name,status,payment_status,total_cents,created_at,id FROM orders ORDER BY created_at ASC,id ASC LIMIT 10000`).all()).results;
     const byPhone=new Map();for(const o of all){const key=customerPhoneKey(o.phone);if(!key)continue;let c=byPhone.get(key);if(!c){c={phone:'+'+key,name:o.customer_name,names:[],orders:0,delivered:0,no_show:0,paid_cents:0,last_order:o.created_at};byPhone.set(key,c);}c.orders++;if(o.created_at>c.last_order)c.last_order=o.created_at;if(o.status==='completed')c.delivered++;if(o.status==='no_show')c.no_show++;if(o.payment_status==='paid')c.paid_cents+=Number(o.total_cents||0);if(!c.names.includes(o.customer_name))c.names.push(o.customer_name);}
+    const known=(await env.DB.prepare("SELECT phone_key,primary_name FROM customer_registry LIMIT 10000").all()).results;
+    const names=new Map(known.map(x=>[x.phone_key,x.primary_name]));
+    for(const entry of byPhone.values()){
+      if(names.has(customerPhoneKey(entry.phone)))entry.name=names.get(customerPhoneKey(entry.phone));
+      else await env.DB.prepare('INSERT OR IGNORE INTO customer_registry(phone_key,primary_name) VALUES(?,?)').bind(customerPhoneKey(entry.phone),entry.name).run();
+    }
     return out({customers:[...byPhone.values()].sort((a,b)=>b.last_order.localeCompare(a.last_order)).slice(0,1000),partial:all.length===10000});
   }
   if(p==='/api/admin/customer-detail'&&m==='GET'){
@@ -427,12 +463,14 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
     if(!rows.length)return fail('Nessun ordine associato al numero',404);
     try{await ensureRecoverySchema(env.DB);}catch{return fail('Impossibile inizializzare l’archivio codici cliente in D1.',503);}
     const recovery=await env.DB.prepare('SELECT phone_key FROM customer_recovery WHERE phone_key=?').bind(key).first();
-    return out({phone:'+'+key,name:rows[0].customer_name,orders:rows.slice().reverse().map(o=>orderView(o,true)),partial:rows.length===200,has_recovery_code:Boolean(recovery)});
+    const primary=await primaryCustomerName(env.DB,'+'+key,rows[0].customer_name);
+    return out({phone:'+'+key,name:primary,orders:rows.slice().reverse().map(o=>orderView(o,true)),partial:rows.length===200,has_recovery_code:Boolean(recovery)});
   }
   if(p==='/api/admin/alerts'&&m==='GET'){
     const now=localParts();
     const pending=(await env.DB.prepare("SELECT public_id,customer_name,created_at,pickup_date,pickup_time FROM orders WHERE status='pending' ORDER BY created_at ASC LIMIT 100").all()).results;
-    const unnotified=(await env.DB.prepare("SELECT DISTINCT o.public_id,o.customer_name FROM order_events e JOIN orders o ON o.public_id=e.order_id WHERE e.event_type IN ('order_edited','rescheduled','delivery_route_set') AND o.status IN ('pending','accepted','preparing','ready') AND (o.whatsapp_sent_at IS NULL OR e.created_at>o.whatsapp_sent_at) ORDER BY o.public_id LIMIT 100").all()).results;
+    await ensureCommunicationSchema(env.DB);
+    const unnotified=(await env.DB.prepare("SELECT DISTINCT o.public_id,o.customer_name FROM order_events e JOIN orders o ON o.public_id=e.order_id LEFT JOIN order_communications cm ON cm.order_id=o.public_id WHERE e.event_type IN ('order_edited','rescheduled','delivery_route_set') AND o.status IN ('pending','accepted','preparing','ready') AND (cm.last_confirmed_at IS NULL OR e.created_at>cm.last_confirmed_at) ORDER BY o.public_id LIMIT 100").all()).results;
     const oldPending=pending.filter(x=>Date.now()-Date.parse(x.created_at)>8*60000);
     return out({pending_total:pending.length,pending_older_than_8_min:oldPending.length,pending_ids:oldPending.slice(0,10).map(x=>x.public_id),uncommunicated_changes:unnotified.length,uncommunicated_ids:unnotified.slice(0,10).map(x=>x.public_id),checked_at:now.date+' '+now.time});
   }
@@ -479,7 +517,17 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
   if(p==='/api/admin/ingredient-image'&&m==='DELETE'){
     const b=await body(req),id=text(b.id,70);await env.DB.prepare('DELETE FROM ingredient_images WHERE ingredient_id=?').bind(id).run();return out({ok:true});
   }
-  if(p==='/api/admin/orders'&&m==='GET'){const date=url.searchParams.get('date')||localParts().date,filter=url.searchParams.get('filter')||'all';const values=[];let sql='SELECT * FROM orders WHERE 1=1';if(date!=='all'){sql+=' AND pickup_date=?';values.push(date);}if(filter!=='all'){sql+=' AND status=?';values.push(filter);}sql+=' ORDER BY pickup_date DESC,pickup_time ASC,created_at ASC LIMIT 300';const rows=(await env.DB.prepare(sql).bind(...values).all()).results;return out({orders:rows.map(x=>orderView(x,true))});}
+  if(p==='/api/admin/orders'&&m==='GET'){
+    const date=url.searchParams.get('date')||localParts().date,filter=url.searchParams.get('filter')||'all',search=text(url.searchParams.get('q')||'',80);
+    const page=num(url.searchParams.get('page'),1,100000,1),pageSize=50,values=[];
+    let where=' WHERE 1=1';
+    if(date!=='all'){where+=' AND pickup_date=?';values.push(date);}
+    if(filter!=='all'){where+=' AND status=?';values.push(filter);}
+    if(search){where+=" AND (customer_name LIKE ? OR phone LIKE ? OR public_id LIKE ? OR delivery_address_json LIKE ?)";values.push(...Array(4).fill('%'+search.replace(/[%_]/g,'')+'%'));}
+    const count=await env.DB.prepare('SELECT COUNT(*) AS n FROM orders'+where).bind(...values).first();
+    const rows=(await env.DB.prepare('SELECT * FROM orders'+where+" ORDER BY CASE WHEN status='pending' THEN 0 WHEN status IN ('accepted','preparing','ready') THEN 1 ELSE 2 END,pickup_date DESC,pickup_time ASC,created_at ASC LIMIT ? OFFSET ?").bind(...values,pageSize,(page-1)*pageSize).all()).results;
+    return out({orders:rows.map(x=>orderView(x,true)),page,page_size:pageSize,total:Number(count.n||0),pages:Math.max(1,Math.ceil(Number(count.n||0)/pageSize))});
+  }
 
   if(p==='/api/admin/order-detail'&&m==='GET'){
     const id=text(url.searchParams.get('id'),30),o=await env.DB.prepare('SELECT * FROM orders WHERE public_id=?').bind(id).first();
@@ -487,8 +535,18 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
   }
   if(p==='/api/admin/print-queue'&&m==='GET'){
     try{await ensurePrintSchema(env.DB);}catch(e){console.error('print/schema',e);return fail('Archivio stampa D1 non disponibile.',503);}
-    const rows=(await env.DB.prepare("SELECT j.id,j.order_id,j.revision,j.status,j.created_at,j.printed_at,o.status AS order_status,o.customer_name,o.pickup_date,o.pickup_time,o.items_json,o.total_cents FROM print_jobs j JOIN orders o ON o.public_id=j.order_id ORDER BY j.id DESC LIMIT 200").all()).results;
-    return out({jobs:rows.map(j=>({...j,bowls:bowlCount(parse(j.items_json,[])),items_json:undefined})),device_connected:false,device_message:'Nessuna stampante associata. La coda conserva le comande, ma non effettua stampe automatiche.'});
+    const rows=(await env.DB.prepare("SELECT j.id,j.order_id,j.revision,j.status,j.created_at,j.printed_at,j.snapshot_json,o.status AS order_status,o.items_json AS current_items,o.notes AS current_notes,o.fulfillment_type AS current_type,o.delivery_address_json AS current_address,o.customer_name,o.pickup_date,o.pickup_time,o.items_json,o.total_cents FROM print_jobs j JOIN orders o ON o.public_id=j.order_id ORDER BY j.id DESC LIMIT 200").all()).results;
+    return out({jobs:await Promise.all(rows.map(async j=>({...j,bowls:bowlCount(parse(j.snapshot_json?parse(j.snapshot_json,{}).items:parse(j.items_json,[]))),stale:j.revision!==await printRevision({items_json:j.current_items,pickup_date:j.pickup_date,pickup_time:j.pickup_time,notes:j.current_notes,total_cents:j.total_cents,fulfillment_type:j.current_type,delivery_address_json:j.current_address}),items_json:undefined,snapshot_json:undefined}))),device_connected:false,device_message:'Nessuna stampante associata. La coda conserva le comande, ma non effettua stampe automatiche.'});
+  }
+  if(p==='/api/admin/print-snapshot'&&m==='GET'){
+    const id=num(url.searchParams.get('job_id'),1,1000000000,0);
+    if(!id)return fail('Identificativo stampa non valido',400);
+    await ensurePrintSchema(env.DB);
+    const row=await env.DB.prepare("SELECT j.status AS print_status,j.revision,j.snapshot_json,o.* FROM print_jobs j JOIN orders o ON o.public_id=j.order_id WHERE j.id=?").bind(id).first();
+    if(!row)return fail('Comanda non trovata',404);
+    if(row.print_status==='cancelled'||row.revision!==await printRevision(row))return fail('Comanda superata: crea una nuova stampa dall’ordine aggiornato',409);
+    if(!row.snapshot_json)return fail('Comanda precedente senza copia salvata. Ristampa dalla scheda ordine.',409);
+    return out({order:parse(row.snapshot_json,{})});
   }
   if(p==='/api/admin/print-queue'&&m==='POST'){
     const b=await body(req),id=text(b.id,30);
@@ -500,6 +558,9 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
     const b=await body(req),id=num(b.job_id,1,1000000000,0),status=b.status;
     if(!id||!['printed','queued','cancelled'].includes(status))return fail('Comanda o stato non valido',400);
     await ensurePrintSchema(env.DB);
+    const row=await env.DB.prepare('SELECT j.revision,j.status AS print_status,o.* FROM print_jobs j JOIN orders o ON o.public_id=j.order_id WHERE j.id=?').bind(id).first();
+    if(!row)return fail('Comanda non trovata',404);
+    if(status==='printed'&&(row.print_status==='cancelled'||row.revision!==await printRevision(row)))return fail('Non puoi segnare stampata una comanda superata',409);
     const r=await env.DB.prepare("UPDATE print_jobs SET status=?,printed_at=CASE WHEN ?='printed' THEN ? ELSE NULL END,updated_at=? WHERE id=?").bind(status,status,utcNow(),utcNow(),id).run();
     if(!r.meta?.changes)return fail('Comanda non trovata',404);
     return out({ok:true});

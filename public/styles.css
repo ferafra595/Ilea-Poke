@@ -550,3 +550,11 @@ button.ops-live-card:hover,button.ops-live-card:focus-visible{border-color:#86a8
  .ingredient-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
  .ingredient-actions [data-move-ingredient]{flex:1 1 43%;min-height:42px}
 }
+
+
+/* Archivio ordini paginato: azioni accessibili su iPhone */
+.order-pages{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:12px;padding:18px 10px 24px;color:#52705b}
+.order-pages>span{font-size:13px;font-weight:650;text-align:center}
+.order-pages button:disabled{opacity:.42;cursor:not-allowed}
+.ops-fast-search #ordersSearchSubmit{min-width:94px}
+@media(max-width:650px){.order-pages{display:grid;grid-template-columns:1fr 1fr}.order-pages>span{grid-column:1/-1;grid-row:1}.order-pages>button{width:100%;margin:0}.ops-fast-search #ordersSearchSubmit{width:100%}}
