@@ -175,3 +175,33 @@ test('selettore prepara numero completo per nuovo cliente e caricamento cliente 
  assert.equal(getPhonePickerValue(custom.root,'clientPhone'),'+995123456789');
  assert.throws(()=>getPhonePickerValue(make('12').root,'clientPhone'),/numero WhatsApp valido/);
 });
+
+
+test('una, due o tre basi selezionate: una obbligatoria e prezzi coerenti',()=>{
+ const base=categories.find(c=>c.id==='base');
+ const original=base.ingredients.slice();
+ base.ingredients=[
+  {id:'riso',name:'Riso sushi',active:true,available:true,allergens:[]},
+  {id:'nero',name:'Riso nero',active:true,available:true,allergens:[]},
+  {id:'iceberg',name:'Iceberg',active:true,available:true,allergens:[]}
+ ];
+ const oldExtra=base.extra_cents;
+ try{
+  base.extra_cents=0;
+  const build=ids=>lib.computeItems([{quantity:1,selections:{...picks,base:ids.map(id=>({id,quantity:1}))}}],categories,config);
+  assert.equal(build(['riso']).total,1000);
+  assert.equal(build(['riso','nero']).total,1000);
+  assert.equal(build(['riso','nero','iceberg']).total,1000);
+  assert.throws(()=>build([]),/base/);
+  assert.throws(()=>lib.computeItems([{quantity:1,selections:{...picks,base:[{id:'riso',quantity:2}]}}],categories,config),/base/);
+  base.extra_cents=150;
+  assert.equal(build(['riso','nero']).total,1150);
+  assert.equal(build(['riso','nero','iceberg']).total,1300);
+ }finally{base.ingredients=original;base.extra_cents=oldExtra;}
+});
+test('Home e Admin non sostituiscono le basi già selezionate',()=>{
+ assert.ok(app.includes('picks[cat]={...p,[id]:v?0:1}'));
+ assert.ok(admin.includes('picks[c.id]={...picks[c.id],[id]:n?0:1}'));
+ assert.ok(app.includes("Seleziona almeno una base"));
+ assert.ok(admin.includes("Seleziona almeno una base."));
+});
