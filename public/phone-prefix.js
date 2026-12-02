@@ -17,7 +17,7 @@ const PHONE_COUNTRIES=[
 ];
 const countryDigits=v=>String(v||'').replace(/\D/g,'');
 export function phonePickerMarkup(id){
- const options=PHONE_COUNTRIES.map(([code,label])=>'<option value="'+code+'"'+(code==='39'?' selected':'')+'>+'+code+' · '+label+'</option>').join('');
+ const options=PHONE_COUNTRIES.map(([code,label])=>'<option value="'+code+'"'+(code==='39'?' selected':'')+'>+'+code+'</option>').join('');
  return '<div class="phone-country-field" data-phone-picker="'+id+'">'+
  '<label class="sr-only" for="'+id+'Prefix">Prefisso internazionale</label>'+
  '<select id="'+id+'Prefix" class="phone-prefix-select" aria-label="Prefisso internazionale">'+options+'<option value="other">Altro prefisso…</option></select>'+
