@@ -262,7 +262,7 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
     if(!slotAcceptable(await usedBowls(env.DB,d,t),qty,cap,grace,type))return fail('Poké richiesti superiori alla capacità dello slot',409);
     const r=await env.DB.prepare(`INSERT INTO orders(public_id,public_token,customer_name,phone,pickup_date,pickup_time,notes,items_json,total_cents,status,email_status,fulfillment_type,delivery_zone_id,delivery_address_json,delivery_fee_cents) SELECT ?,?,?,?,?,?,?,?,?,'accepted','manual',?,?,?,? WHERE ${BOWL_SUM} < ? AND ${BOWL_SUM} + ? <= ?`).bind(id,crypto.randomUUID()+crypto.randomUUID(),canonicalName,phone,d,t,notes,JSON.stringify(items),total+fee,type,zone?.id||null,address?JSON.stringify(address):null,fee,d,t,cap,d,t,qty,type==='delivery'?cap:cap+grace).run();
     if(!r.meta.changes)return fail('Lo slot ha raggiunto la capienza prevista',409);await saveRecoveryForOrder(env,phone);await event(env.DB,id,'created',null,'accepted');
-    try{if(s.print_queue_on_accept==='true')await queuePrint(env.DB,id);}catch(e){console.error('print/manual-order-queue',e);}
+    try{if(s.print_queue_on_accept!=='false')await queuePrint(env.DB,id);}catch(e){console.error('print/manual-order-queue',e);}
     return out({ok:true,id,total_cents:total+fee,fulfillment_type:type},201);
   }
   if(p==='/api/admin/delivery-zone'&&m==='POST'){
@@ -308,7 +308,7 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
     const results=await env.DB.batch([update,audit]);
     if(results[0].meta?.changes!==1)return fail('L’ordine o la disponibilità sono cambiati: aggiorna la pagina e riprova.',409);
     if(phone!==old.phone)await saveRecoveryForOrder(env,phone);
-    try{if((await settings(env.DB)).print_queue_on_accept==='true'&&old.status!=='pending')await queuePrint(env.DB,id);}catch(e){console.error('print/edit-queue',e);}
+    try{if((await settings(env.DB)).print_queue_on_accept!=='false'&&old.status!=='pending')await queuePrint(env.DB,id);}catch(e){console.error('print/edit-queue',e);}
     return out({ok:true,changes,order:orderView(await env.DB.prepare('SELECT * FROM orders WHERE public_id=?').bind(id).first(),true)});
   }
   if(p==='/api/admin/order-changes'&&m==='GET'){
@@ -519,11 +519,13 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
     const update=await env.DB.prepare('UPDATE orders SET status=?,updated_at=? WHERE public_id=? AND status=?').bind(status,utcNow(),id,old.status).run();
     if(!update.meta.changes)return fail('Ordine modificato contemporaneamente: aggiorna la pagina',409);
     await event(env.DB,id,'status',old.status,status);
+    let printQueued=false,printQueueWarning=null;
     if(status==='accepted'){
-      try{if((await settings(env.DB)).print_queue_on_accept==='true')await queuePrint(env.DB,id);}
-      catch(e){console.error('print/accept-queue',e);}
+      try{
+        if((await settings(env.DB)).print_queue_on_accept!=='false')printQueued=await queuePrint(env.DB,id);
+      }catch(e){console.error('print/accept-queue',e);printQueueWarning='Ordine accettato, ma la comanda non è stata accodata. Verifica Centro stampa.';}
     }
-    return out({ok:true});
+    return out({ok:true,print_queued:printQueued,print_queue_warning:printQueueWarning});
   }
   if(p==='/api/admin/order-payment'&&m==='POST'){const b=await body(req),id=text(b.id,30);const o=await env.DB.prepare('SELECT status FROM orders WHERE public_id=?').bind(id).first();if(!o)return fail('Ordine non trovato',404);if(o.status!=='completed')return fail('Segna prima l’ordine come ritirato');await env.DB.prepare("UPDATE orders SET payment_status='paid',updated_at=? WHERE public_id=?").bind(utcNow(),id).run();await event(env.DB,id,'payment','unpaid','paid');return out({ok:true});}
   if(p==='/api/admin/order-whatsapp'&&m==='POST'){const b=await body(req);const id=text(b.id,30);const o=await env.DB.prepare('SELECT status FROM orders WHERE public_id=?').bind(id).first();if(!o)return fail('Ordine non trovato',404);if(!['accepted','preparing','ready','completed','no_show'].includes(o.status))return fail('Conferma prima l’ordine');await env.DB.prepare('UPDATE orders SET whatsapp_sent_at=?,updated_at=? WHERE public_id=?').bind(utcNow(),id).run();await event(env.DB,id,'whatsapp_opened',null,o.status);return out({ok:true});}
