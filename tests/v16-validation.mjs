@@ -205,3 +205,16 @@ test('Home e Admin non sostituiscono le basi già selezionate',()=>{
  assert.ok(app.includes("Seleziona almeno una base"));
  assert.ok(admin.includes("Seleziona almeno una base."));
 });
+
+
+test('stampa: una pagina A5 separata per ogni Poké, incluse quantità multiple',()=>{
+ assert.ok(admin.includes("for(let n=0;n<qty;n++)bowls.push"));
+ assert.ok(admin.includes('bowls.map(({it,recipe,unit,quantity},i)=>'));
+ assert.ok(admin.includes('1 × STARTER BOWL'));
+ assert.ok(admin.includes('NOTE CUCINA'));
+ assert.ok(admin.includes('TOTALE INTERO ORDINE'));
+ assert.ok(admin.includes('@page{size:A5 portrait;margin:0}'));
+ assert.ok(admin.includes('break-after:page'));
+ assert.ok(admin.includes('.ticket-sheet:last-of-type{break-after:auto'));
+ assert.ok(admin.includes('Stampa '+ "'+bowls.length+'" +' comande A5'));
+});
