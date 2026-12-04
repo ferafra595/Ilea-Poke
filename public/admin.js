@@ -361,7 +361,8 @@ async function printOrder(id,jobId=null){
    '<header><h1>ILÈA RESORT · CUCINA</h1><p class="order-code">COMANDA '+esc(o.id)+'</p>'+
    '<p class="order-time">'+label+' · '+when+'</p>'+
    '<p><strong>Cliente:</strong> '+esc(o.customer_name)+'</p>'+
-   (delivery?'<p><strong>Indirizzo:</strong> '+address+'</p>':'')+'</header>'+
+   (delivery?'<p><strong>Telefono:</strong> '+esc(o.phone||'Non disponibile')+'</p>'+
+   '<p><strong>Indirizzo di consegna:</strong> '+(address||'Non disponibile')+'</p>':'')+'</header>'+
    '<section class="single-bowl"><h2>1 × STARTER BOWL '+recipe+'</h2>'+
    (quantity>1?'<p class="portion">Porzione '+unit+' di '+quantity+' della stessa ricetta</p>':'')+
    ingredients+'</section>'+
