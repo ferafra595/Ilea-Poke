@@ -377,7 +377,7 @@ async function printOrder(id,jobId=null){
  '.ticket-sheet{width:148mm;min-height:210mm;margin:16px auto;padding:10mm 9mm;background:#fff;box-shadow:0 6px 24px #172a201a;display:flex;flex-direction:column;overflow-wrap:anywhere}'+
  'h1{font-size:21px;line-height:1.15;margin:0 0 8px}p{font-size:15px;line-height:1.4;margin:5px 0}.order-code,.order-time{font-weight:750}'+
  '.single-bowl{border-top:1px dashed #888;border-bottom:1px dashed #888;margin:13px 0;padding:13px 0}'+
- 'h2{font-size:21px;line-height:1.2;margin:0 0 12px}.ingredient-line{font-size:22px;line-height:1.35;margin:10px 0;font-weight:600}.ingredient-line strong{font-weight:800}'+
+ 'h2{font-size:21px;line-height:1.2;margin:0 0 12px}.ingredient-line{font-size:22px;line-height:1.35;margin:10px 0;font-weight:400}.ingredient-line strong{font-weight:800}'+
  '.portion{font-size:13px;color:#444;margin:-5px 0 10px}.ticket-sheet footer{margin-top:auto;padding-top:12px}'+
  '.kitchen-notes{border-bottom:1px dashed #aaa;padding-bottom:7px}.kitchen-notes strong{font-size:15px}'+
  '.order-total{font-weight:800;font-size:17px;margin-top:12px}.ticket-count{font-size:12px;color:#555;margin-top:9px}'+
