@@ -338,13 +338,61 @@ async function printOrder(id,jobId=null){
  if(jobId){try{o=(await api('/api/admin/print-snapshot?job_id='+jobId)).order;}catch(e){w.close();flash('Stampa non consentita: '+e.message);return;}}
  else if(!o){try{o=(await api('/api/admin/order-detail?id='+encodeURIComponent(id))).order;}catch(e){w.close();flash('Impossibile caricare comanda: '+e.message);return;}}
 
- const items=o.items.map((it,i)=>`<section><h2>${it.quantity} × STARTER BOWL ${i+1}</h2>${it.selections.filter(c=>c.selected.length).map(c=>`<p><strong>${esc(c.category).toUpperCase()}:</strong> ${c.selected.map(x=>esc(x.name)+(x.quantity>1?(' ×'+x.quantity):'')).join(', ')}</p>`).join('')}</section>`).join('');
- const html=`<!doctype html><html lang="it"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Comanda ${esc(o.id)}</title><style>
- *{box-sizing:border-box}html,body{width:100%;max-width:100%;margin:0}body{font:19px/1.55 -apple-system,BlinkMacSystemFont,Arial,sans-serif;color:#17221b;background:#f3f5f1;padding:18px 14px 45px}
- .paper{background:white;max-width:780px;margin:0 auto;padding:32px;border:1px solid #e1e5df;border-radius:16px;box-shadow:0 8px 25px #10201012}h1{font-size:30px;line-height:1.18;margin:0 0 15px}h2{font-size:23px;margin:20px 0 9px}p{margin:7px 0;overflow-wrap:anywhere}section{border-top:1px dashed #888;padding-top:8px;margin-top:13px}.print-btn{display:block;max-width:780px;width:100%;margin:15px auto 0;padding:15px;border:0;border-radius:12px;background:#254330;color:white;font-weight:700;font-size:16px} .notes{font-weight:700}
- @media(max-width:650px){body{padding:12px 10px 34px}.paper{max-width:none;width:100%;padding:17px;border-radius:12px}h1{font-size:26px}h2{font-size:21px}p{font-size:18px}}
- @media print{@page{margin:8mm}html,body{width:100%;max-width:none;margin:0;padding:0;background:white;font-size:18px;line-height:1.4}.paper{width:100%;max-width:none;margin:0;padding:0;border:0;border-radius:0;box-shadow:none;color:black}.print-btn{display:none}h1{font-size:26px}h2{font-size:21px}p{font-size:18px}section{break-inside:avoid}}
- </style></head><body><main class="paper"><h1>ILÈA RESORT · CUCINA</h1><p><b>COMANDA ${esc(o.id)}</b></p><p><b>${o.fulfillment_type==='delivery'?'CONSEGNA':'RITIRO'} ${esc(o.date)} · ${esc(o.time)}</b></p><p>Cliente: ${esc(o.customer_name)}</p>${o.fulfillment_type==='delivery'?`<p><b>INDIRIZZO:</b> ${esc(deliveryAddressText(o))}</p>`:''}${items}<section><h2>NOTE CUCINA</h2><p>${esc(o.notes)||'Nessuna'}</p></section><section><h2>TOTALE ORDINE: ${eur(Number(o.total_cents)||0)}</h2>${o.fulfillment_type==='delivery'?`<p>Consegna inclusa nel totale: ${eur(Number(o.delivery_fee_cents)||0)}</p>`:''}</section></main><button class="print-btn" onclick="window.print()">Stampa comanda</button></body></html>`;
+
+ // Una pagina fisica per OGNI porzione, anche quando la riga dell'ordine ha quantità > 1.
+ const bowls=[];
+ for(const [index,it] of (o.items||[]).entries()){
+  const qty=Math.max(1,Math.min(100,Number(it.quantity)||1));
+  for(let n=0;n<qty;n++)bowls.push({it,recipe:index+1,unit:n+1,quantity:qty});
+ }
+ if(!bowls.length){w.close();flash('Nessuna Poké presente nella comanda');return;}
+ const delivery=o.fulfillment_type==='delivery';
+ const label=delivery?'CONSEGNA A DOMICILIO':'RITIRO AL RISTORANTE';
+ const when=esc(o.date)+' · '+esc(o.time);
+ const total=eur(Number(o.total_cents)||0);
+ const notes=esc(o.notes||'Nessuna');
+ const address=delivery?esc(deliveryAddressText(o)):'';
+ const pages=bowls.map(({it,recipe,unit,quantity},i)=>{
+  const ingredients=(it.selections||[]).filter(cat=>(cat.selected||[]).length).map(cat=>
+   '<div class="ingredient-line"><strong>'+esc(cat.category).toUpperCase()+':</strong> '+
+   cat.selected.map(x=>esc(x.name)+(x.quantity>1?' ×'+x.quantity:'')).join(', ')+'</div>'
+  ).join('');
+  return '<article class="ticket-sheet">'+
+   '<header><h1>ILÈA RESORT · CUCINA</h1><p class="order-code">COMANDA '+esc(o.id)+'</p>'+
+   '<p class="order-time">'+label+' · '+when+'</p>'+
+   '<p><strong>Cliente:</strong> '+esc(o.customer_name)+'</p>'+
+   (delivery?'<p><strong>Indirizzo:</strong> '+address+'</p>':'')+'</header>'+
+   '<section class="single-bowl"><h2>1 × STARTER BOWL '+recipe+'</h2>'+
+   (quantity>1?'<p class="portion">Porzione '+unit+' di '+quantity+' della stessa ricetta</p>':'')+
+   ingredients+'</section>'+
+   '<footer><div class="kitchen-notes"><strong>NOTE CUCINA</strong><p>'+notes+'</p></div>'+
+   '<p class="order-total">TOTALE INTERO ORDINE: '+total+'</p>'+
+   '<p class="ticket-count">Poké '+(i+1)+' di '+bowls.length+' · 1 foglio per Poké</p></footer>'+
+   '</article>';
+ }).join('');
+ const html='<!doctype html><html lang="it"><head><meta charset="UTF-8">'+
+ '<meta name="viewport" content="width=device-width, initial-scale=1">'+
+ '<title>Comande '+esc(o.id)+' · '+bowls.length+' Poké</title><style>'+
+ '*{box-sizing:border-box}html,body{margin:0;width:100%;font-family:Arial,Helvetica,sans-serif;color:#111;background:#eaece8}'+
+ '.ticket-sheet{width:148mm;min-height:210mm;margin:16px auto;padding:10mm 9mm;background:#fff;box-shadow:0 6px 24px #172a201a;display:flex;flex-direction:column;overflow-wrap:anywhere}'+
+ 'h1{font-size:21px;line-height:1.15;margin:0 0 8px}p{font-size:15px;line-height:1.4;margin:5px 0}.order-code,.order-time{font-weight:750}'+
+ '.single-bowl{border-top:1px dashed #888;border-bottom:1px dashed #888;margin:13px 0;padding:13px 0}'+
+ 'h2{font-size:21px;line-height:1.2;margin:0 0 12px}.ingredient-line{font-size:16px;line-height:1.45;margin:7px 0}'+
+ '.portion{font-size:13px;color:#444;margin:-5px 0 10px}.ticket-sheet footer{margin-top:auto;padding-top:12px}'+
+ '.kitchen-notes{border-bottom:1px dashed #aaa;padding-bottom:7px}.kitchen-notes strong{font-size:15px}'+
+ '.order-total{font-weight:800;font-size:17px;margin-top:12px}.ticket-count{font-size:12px;color:#555;margin-top:9px}'+
+ '.print-toolbar{position:sticky;bottom:0;padding:14px;background:#fff;box-shadow:0 -4px 20px #0001;text-align:center}'+
+ '.print-btn{display:inline-block;width:min(420px,100%);padding:14px;border:0;border-radius:10px;background:#254330;color:#fff;font-size:16px;font-weight:700;cursor:pointer}'+
+ '@media(max-width:600px){.ticket-sheet{width:100%;min-height:0;margin:8px auto;padding:20px;box-shadow:none}.ingredient-line{font-size:15px}}'+
+ '@page{size:A5 portrait;margin:0}'+
+ '@media print{html,body{width:148mm;margin:0;padding:0;background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}'+
+ '.ticket-sheet{width:148mm;height:210mm;min-height:210mm;max-height:210mm;overflow:hidden;padding:10mm 9mm;margin:0;box-shadow:none;border:0;break-inside:avoid;page-break-inside:avoid;break-after:page;page-break-after:always}'+
+ '.ticket-sheet:last-of-type{break-after:auto;page-break-after:auto}.print-toolbar{display:none!important}'+
+ 'h1{font-size:19px}h2{font-size:20px}p{font-size:13px}.ingredient-line{font-size:15px;margin:6px 0;line-height:1.35}'+
+ '.order-total{font-size:15px}.ticket-count{font-size:11px}}'+
+ '</style></head><body>'+pages+
+ '<div class="print-toolbar"><button class="print-btn" onclick="window.print()">Stampa '+bowls.length+' comande A5</button></div>'+
+ '</body></html>';
  w.document.open();w.document.write(html);w.document.close();
 }
 
