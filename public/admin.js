@@ -377,18 +377,18 @@ async function printOrder(id,jobId=null){
  '.ticket-sheet{width:148mm;min-height:210mm;margin:16px auto;padding:10mm 9mm;background:#fff;box-shadow:0 6px 24px #172a201a;display:flex;flex-direction:column;overflow-wrap:anywhere}'+
  'h1{font-size:21px;line-height:1.15;margin:0 0 8px}p{font-size:15px;line-height:1.4;margin:5px 0}.order-code,.order-time{font-weight:750}'+
  '.single-bowl{border-top:1px dashed #888;border-bottom:1px dashed #888;margin:13px 0;padding:13px 0}'+
- 'h2{font-size:21px;line-height:1.2;margin:0 0 12px}.ingredient-line{font-size:16px;line-height:1.45;margin:7px 0}'+
+ 'h2{font-size:21px;line-height:1.2;margin:0 0 12px}.ingredient-line{font-size:22px;line-height:1.35;margin:10px 0;font-weight:600}.ingredient-line strong{font-weight:800}'+
  '.portion{font-size:13px;color:#444;margin:-5px 0 10px}.ticket-sheet footer{margin-top:auto;padding-top:12px}'+
  '.kitchen-notes{border-bottom:1px dashed #aaa;padding-bottom:7px}.kitchen-notes strong{font-size:15px}'+
  '.order-total{font-weight:800;font-size:17px;margin-top:12px}.ticket-count{font-size:12px;color:#555;margin-top:9px}'+
  '.print-toolbar{position:sticky;bottom:0;padding:14px;background:#fff;box-shadow:0 -4px 20px #0001;text-align:center}'+
  '.print-btn{display:inline-block;width:min(420px,100%);padding:14px;border:0;border-radius:10px;background:#254330;color:#fff;font-size:16px;font-weight:700;cursor:pointer}'+
- '@media(max-width:600px){.ticket-sheet{width:100%;min-height:0;margin:8px auto;padding:20px;box-shadow:none}.ingredient-line{font-size:15px}}'+
+ '@media(max-width:600px){.ticket-sheet{width:100%;min-height:0;margin:8px auto;padding:20px;box-shadow:none}.ingredient-line{font-size:19px}}'+
  '@page{size:A5 portrait;margin:0}'+
  '@media print{html,body{width:148mm;margin:0;padding:0;background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}'+
  '.ticket-sheet{width:148mm;height:210mm;min-height:210mm;max-height:210mm;overflow:hidden;padding:10mm 9mm;margin:0;box-shadow:none;border:0;break-inside:avoid;page-break-inside:avoid;break-after:page;page-break-after:always}'+
  '.ticket-sheet:last-of-type{break-after:auto;page-break-after:auto}.print-toolbar{display:none!important}'+
- 'h1{font-size:19px}h2{font-size:20px}p{font-size:13px}.ingredient-line{font-size:15px;margin:6px 0;line-height:1.35}'+
+ 'h1{font-size:19px}h2{font-size:24px}p{font-size:13px}.ingredient-line{font-size:22px;margin:9px 0;line-height:1.3}'+
  '.order-total{font-size:15px}.ticket-count{font-size:11px}}'+
  '</style></head><body>'+pages+
  '<div class="print-toolbar"><button class="print-btn" onclick="window.print()">Stampa '+bowls.length+' comande A5</button></div>'+
