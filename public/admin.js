@@ -359,7 +359,8 @@ async function printOrder(id,jobId=null){
   ).join('');
   return '<article class="ticket-sheet">'+
    '<header><h1>ILÈA RESORT · CUCINA</h1><p class="order-code">COMANDA '+esc(o.id)+'</p>'+
-   '<p class="order-time">'+label+' · '+when+'</p>'+
+   '<div class="order-fulfillment '+(delivery?'is-delivery':'is-pickup')+'">'+label+'</div>'+
+   '<p class="order-time">'+when+'</p>'+
    '<p><strong>Cliente:</strong> '+esc(o.customer_name)+'</p>'+
    (delivery?'<p><strong>Telefono:</strong> '+esc(o.phone||'Non disponibile')+'</p>'+
    '<p><strong>Indirizzo di consegna:</strong> '+(address||'Non disponibile')+'</p>':'')+'</header>'+
@@ -376,7 +377,7 @@ async function printOrder(id,jobId=null){
  '<title>Comande '+esc(o.id)+' · '+bowls.length+' Poké</title><style>'+
  '*{box-sizing:border-box}html,body{margin:0;width:100%;font-family:Arial,Helvetica,sans-serif;color:#111;background:#eaece8}'+
  '.ticket-sheet{width:148mm;min-height:210mm;margin:16px auto;padding:10mm 9mm;background:#fff;box-shadow:0 6px 24px #172a201a;display:flex;flex-direction:column;overflow-wrap:anywhere}'+
- 'h1{font-size:21px;line-height:1.15;margin:0 0 8px}p{font-size:15px;line-height:1.4;margin:5px 0}.ticket-sheet header p{font-size:16px;line-height:1.35}.order-code,.order-time{font-weight:750}'+
+ 'h1{font-size:21px;line-height:1.15;margin:0 0 8px}p{font-size:15px;line-height:1.4;margin:5px 0}.ticket-sheet header p{font-size:16px;line-height:1.35}.order-code,.order-time{font-weight:750}.order-fulfillment{font-size:22px;font-weight:800;line-height:1.15;text-align:center;border:2px solid #111;padding:5px 6px;margin:6px 0;color:#111;background:#fff}.order-fulfillment.is-delivery{border:3px solid #111;background:#111;color:#fff}'+
  '.single-bowl{border-top:1px dashed #888;border-bottom:1px dashed #888;margin:13px 0;padding:13px 0}'+
  'h2{font-size:21px;line-height:1.2;margin:0 0 12px}.ingredient-line{font-size:24px;line-height:1.35;margin:10px 0;font-weight:400}.ingredient-line strong{font-weight:800}'+
  '.portion{font-size:13px;color:#444;margin:-5px 0 10px}.ticket-sheet footer{margin-top:auto;padding-top:12px}'+
