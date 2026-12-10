@@ -16,7 +16,7 @@ function weekday(date){return new Date(`${date}T12:00:00Z`).getUTCDay();}
 function minOf(t){const [h,m]=t.split(':').map(Number);return h*60+m;}
 function clock(m){return `${String(Math.floor(m/60)).padStart(2,'0')}:${String(m%60).padStart(2,'0')}`;}
 async function settings(db){const {results}=await db.prepare('SELECT key,value FROM settings').all();return Object.fromEntries(results.map(x=>[x.key, x.value]));}
-async function catalog(db,admin=false){const cats=(await db.prepare('SELECT * FROM categories ORDER BY sort_order,id').all()).results;const ing=(await db.prepare('SELECT * FROM ingredients ORDER BY sort_order,id').all()).results;return cats.filter(c=>admin||c.active).map(c=>({...c,ingredients:ing.filter(i=>i.category_id===c.id&&(admin||i.active)).map(i=>({...i,allergens:parse(i.allergens,[])}))}));}
+async function catalog(db,admin=false){const cats=(await db.prepare('SELECT * FROM categories ORDER BY sort_order,id').all()).results;const ing=(await db.prepare('SELECT * FROM ingredients ORDER BY sort_order,id').all()).results;const rules=await settings(db);for(const cat of cats)if(cat.selection_mode==='sauce'){cat.included_count=num(rules.sauce_soy_included,0,20,1);cat.extra_cents=num(rules.sauce_extra_cents,0,100000,50);}return cats.filter(c=>admin||c.active).map(c=>({...c,ingredients:ing.filter(i=>i.category_id===c.id&&(admin||i.active)).map(i=>({...i,allergens:parse(i.allergens,[])}))}));}
 // Count physical Poké, not tickets. JSON1 is available in Cloudflare D1.
 const BOWL_SUM=`COALESCE((SELECT SUM(CAST(json_extract(j.value,'$.quantity') AS INTEGER)) FROM orders occupied, json_each(occupied.items_json) j WHERE occupied.pickup_date=? AND occupied.pickup_time=? AND occupied.status IN ('pending','accepted','preparing','ready')),0)`;
 function bowlCount(items){return items.reduce((total,it)=>total+it.quantity,0);}
@@ -143,22 +143,22 @@ async function saveRecoveryForOrder(env,phone){
  catch(e){console.error('customer-recovery/order',e);return false;}
 }
 function makeDeliveryPlan(rows,order,gap,nowMinutes=null){const priority=new Map(order.map((z,i)=>[z.id,Number(z.sort_order??i)]));const sorted=[...rows].sort((a,b)=>a.pickup_time.localeCompare(b.pickup_time)||(priority.get(a.delivery_zone_id)??999)-(priority.get(b.delivery_zone_id)??999)||a.created_at.localeCompare(b.created_at));let prev=-gap;return sorted.map((o,i)=>{const requested=minOf(o.pickup_time);const eta=Math.max(requested,prev+gap,nowMinutes??0);prev=eta;return {...o,estimated_time:clock(eta%1440),next_day:eta>=1440,sequence:i+1,delay_minutes:eta-requested};});}
-function slotsFor(date,s,counts){if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||new Date(date+'T12:00:00Z').toISOString().slice(0,10)!==date)return [];
+function slotsFor(date,s,counts,editDate=null){const parsed=new Date(date+'T12:00:00Z');if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(parsed.getTime())||parsed.toISOString().slice(0,10)!==date)return [];
  const now=localParts(),max=num(s.max_days_ahead,1,60,14),lead=num(s.lead_minutes,0,720,30),min=num(s.slot_minutes,5,120,15),cap=num(s.slot_capacity,1,500,20);
- if(date<now.date||date>nextDay(now.date,max)||parse(s.closed_dates,[]).includes(date)||s.orders_enabled!=='true')return [];
+ if((date<now.date&&date!==editDate)||date>nextDay(now.date,max)||parse(s.closed_dates,[]).includes(date)||s.orders_enabled!=='true')return [];
  const blocked=parse(s.blocked_slots,{});const blockedToday=Array.isArray(blocked[date])?blocked[date]:[];
  const daySchedule=parse(s.pickup_schedule,{})[String(weekday(date))]||[];
  const nowM=minOf(now.time);
  const result=[];
  for(const range of daySchedule){if(!Array.isArray(range)||range.length!==2||!/^\d\d:\d\d$/.test(range[0])||!/^\d\d:\d\d$/.test(range[1]))continue;
-   for(let m=minOf(range[0]);m<=minOf(range[1]);m+=min){const slot=clock(m);if(date===now.date&&m<nowM+lead)continue; const remaining=cap-(counts[slot]||0);if(remaining>0&&!blockedToday.includes(slot))result.push({time:slot,remaining,capacity:cap,pickup_grace:num(s.slot_pickup_grace_bowls,0,10,2)});}
+   for(let m=minOf(range[0]);m<=minOf(range[1]);m+=min){const slot=clock(m);if(date===now.date&&date!==editDate&&m<nowM+lead)continue; const remaining=cap-(counts[slot]||0);if(remaining>0&&!blockedToday.includes(slot))result.push({time:slot,remaining,capacity:cap,pickup_grace:num(s.slot_pickup_grace_bowls,0,10,2)});}
  }
  return result;
 }
 function deliveryWindow(s){const start=s.delivery_order_start||'15:00',end=s.delivery_order_end||'19:30',now=localParts().time;return {enabled:s.delivery_enabled==='true',start,end,open:s.delivery_enabled==='true'&&now>=start&&now<=end};}
 async function zones(db,all=false){return (await db.prepare(`SELECT id,name,postal_codes,fee_cents,active,sort_order FROM delivery_zones ${all?'':'WHERE active=1'} ORDER BY sort_order,name`).all()).results;}
 function validateAddress(raw,zone){if(!raw||typeof raw!=='object'||Array.isArray(raw))throw Error('Indirizzo di consegna mancante');const street=text(raw.street,120),number=text(raw.number,12),zip=text(raw.zip,5),city=text(raw.city,70),bell=text(raw.bell,80),floor=text(raw.floor,30),instructions=text(raw.instructions,200);if(street.length<3||!number||!/^\d{5}$/.test(zip)||city.length<2)throw Error('Compila via, numero civico, CAP e comune per la consegna');const allowed=(zone.postal_codes||'').split(',').map(x=>x.trim()).filter(Boolean);if(allowed.length&&!allowed.includes(zip))throw Error('Il CAP indicato non è servito dalla zona selezionata');return {street,number,zip,city,bell,floor,instructions,zone_name:zone.name};}
-async function getSlots(db,date,s){const r=await db.prepare(`SELECT pickup_time,SUM(CAST(json_extract(j.value,'$.quantity') AS INTEGER)) AS qty FROM orders o,json_each(o.items_json) j WHERE o.pickup_date=? AND o.status IN ('pending','accepted','preparing','ready') GROUP BY pickup_time`).bind(date).all();return slotsFor(date,s,Object.fromEntries(r.results.map(x=>[x.pickup_time,Number(x.qty||0)])));}
+async function getSlots(db,date,s,editDate=null){const r=await db.prepare(`SELECT pickup_time,SUM(CAST(json_extract(j.value,'$.quantity') AS INTEGER)) AS qty FROM orders o,json_each(o.items_json) j WHERE o.pickup_date=? AND o.status IN ('pending','accepted','preparing','ready') GROUP BY pickup_time`).bind(date).all();return slotsFor(date,s,Object.fromEntries(r.results.map(x=>[x.pickup_time,Number(x.qty||0)])),editDate);}
 
 async function importKey(secret,use){return crypto.subtle.importKey('raw',encode(secret),{name:'HMAC',hash:'SHA-256'},false,[use]);}
 function b64(b){return btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}
@@ -176,7 +176,7 @@ function computeItems(items,cats,s){if(!Array.isArray(items)||items.length<1||it
  for(const sel of raw){const id=typeof sel==='string'?sel:text(sel?.id,60);const qtySel=typeof sel==='string'?1:Number(sel?.quantity);if(seen.has(id)||!Number.isInteger(qtySel)||qtySel<1||qtySel>(cat.selection_mode==='sauce'?num(s.sauce_max_quantity,1,5,2):10))throw Error('Quantità o ingrediente non valido');seen.add(id);const ingredient=cat.ingredients.find(x=>x.id===id);if(!ingredient||!ingredient.active||!ingredient.available)throw Error('Ingrediente non disponibile: '+id);if(cat.selection_mode==='single'&&qtySel!==1)throw Error('Ogni base può essere selezionata una sola volta');selected.push({id,name:ingredient.name,quantity:qtySel,allergens:ingredient.allergens});}
  if(cat.selection_mode==='single'&&selected.length<1)throw Error('Seleziona almeno una base');
  
- const amount=selected.reduce((n,x)=>n+x.quantity,0);const extra=cat.selection_mode==='sauce'?Math.max(0,amount-(selected.some(x=>x.id==='salsa-soia')?1:0))*50:Math.max(0,amount-cat.included_count)*cat.extra_cents;unit+=extra;result.push({category:cat.name,id:cat.id,selected,extra_cents:extra});}
+ const amount=selected.reduce((n,x)=>n+x.quantity,0);const extra=cat.selection_mode==='sauce'?Math.max(0,amount-Math.min(num(s.sauce_soy_included,0,20,1),selected.find(x=>x.id==='salsa-soia')?.quantity||0))*num(s.sauce_extra_cents,0,100000,50):Math.max(0,amount-cat.included_count)*cat.extra_cents;unit+=extra;result.push({category:cat.name,id:cat.id,selected,extra_cents:extra});}
  if(unit>1000000)throw Error('Prezzo non valido');count+=qty;total+=unit*qty;clean.push({quantity:qty,unit_cents:unit,selections:result});
  }
  if(count>30||total>10000000)throw Error('Ordine troppo grande');return {items:clean,total};}
@@ -262,7 +262,7 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
     const date=url.searchParams.get('date')||'';
     if(!/^\d{4}-\d{2}-\d{2}$/.test(date))return fail('Data non valida');
     const settingsAdmin={...(await settings(env.DB)),orders_enabled:'true'};
-    return out({date,slots:await getSlots(env.DB,date,settingsAdmin)});
+    const id=url.searchParams.get('order_id');let editDate=null;if(id){const order=await env.DB.prepare('SELECT pickup_date,status FROM orders WHERE public_id=?').bind(id).first();if(!order||!ACTIVE_STATUSES.includes(order.status))return fail('Ordine non modificabile',409);editDate=order.pickup_date;}return out({date,slots:await getSlots(env.DB,date,settingsAdmin,editDate)});
   }
   if(p==='/api/admin/manual-order'&&m==='POST'){
     const b=await body(req),s=await settings(env.DB),name=text(b.name,80),phone=normalizePhone(b.phone),d=text(b.date,10),t=text(b.time,5),notes=text(b.notes,400);
@@ -302,8 +302,8 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
     if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(time))return fail('Data o orario non valido',400);
     const sameSlot=date===old.pickup_date&&time===old.pickup_time;
     if(!sameSlot){
-     if(date<localParts().date||date>nextDay(localParts().date,60))return fail('La data selezionata è fuori dall’intervallo consentito',409);
-     const allowed=await getSlots(env.DB,date,{...s,orders_enabled:'true'});
+     if((date<localParts().date&&date!==old.pickup_date)||date>nextDay(localParts().date,60))return fail('La data selezionata è fuori dall’intervallo consentito',409);
+     const allowed=await getSlots(env.DB,date,{...s,orders_enabled:'true'},old.pickup_date);
      if(!allowed.some(x=>x.time===time))return fail('La fascia scelta è chiusa, già piena o non disponibile',409);
     }
     const {items,total}=computeItems(b.items,(await catalog(env.DB,true)).filter(x=>x.active),s);
@@ -357,7 +357,7 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
     const b=await body(req),id=text(b.id,30),d=text(b.date,10),t=text(b.time,5),s=await settings(env.DB);if(!/^\d{4}-\d{2}-\d{2}$/.test(d)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(t))return fail('Data o orario non valido');
     const o=await env.DB.prepare('SELECT * FROM orders WHERE public_id=?').bind(id).first();if(!o)return fail('Ordine non trovato',404);if(!ACTIVE_STATUSES.includes(o.status))return fail('Puoi cambiare l’orario solo a ordini ancora aperti',409);
     if(d===o.pickup_date&&t===o.pickup_time)return out({ok:true});
-    const target=await getSlots(env.DB,d,{...s,orders_enabled:'true'});if(!target.some(x=>x.time===t))return fail('La fascia selezionata non è disponibile o è fuori orario',409);
+    const target=await getSlots(env.DB,d,{...s,orders_enabled:'true'},o.pickup_date);if(!target.some(x=>x.time===t))return fail('La fascia selezionata non è disponibile o è fuori orario',409);
     const cap=num(s.slot_capacity,1,500,20),grace=num(s.slot_pickup_grace_bowls,0,10,2),qty=bowlCount(parse(o.items_json,[]));
     if(!slotAcceptable(await usedBowls(env.DB,d,t,id),qty,cap,grace,o.fulfillment_type||'pickup'))return fail('Lo slot non contiene abbastanza posti Poké',409);
     const r=await env.DB.prepare(`UPDATE orders SET pickup_date=?,pickup_time=?,updated_at=? WHERE public_id=? AND status IN ('pending','accepted','preparing','ready') AND ${BOWL_SUM} < ? AND ${BOWL_SUM} + ? <= ?`).bind(d,t,utcNow(),id,d,t,cap,d,t,qty,(o.fulfillment_type==='delivery'?cap:cap+grace)).run();
@@ -658,7 +658,7 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
    for(const [k,v] of Object.entries(b)){let val;if(Object.hasOwn(allowed,k)){const [min,max]=allowed[k];if(!Number.isInteger(Number(v))||Number(v)<min||Number(v)>max)return fail(`Valore non valido: ${k}`);val=String(v);}else if(k==='privacy_policy_enabled'){val=v===true||v==='true'?'true':'false';}else if(k==='privacy_retention_days'){const days=num(v,30,1095,0);if(!days)return fail('Conservazione dati non valida');val=String(days);}else if(k==='orders_enabled'||k==='delivery_enabled'){val=v===true||v==='true'?'true':'false';}else if(k==='delivery_order_start'||k==='delivery_order_end'){if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(v)))return fail('Orario consegne non valido');val=String(v);}else if(strings.includes(k)){val=(k==='instagram_url'?socialLink(text(v,500),'Instagram'):k==='facebook_url'?socialLink(text(v,500),'Facebook'):text(v,500));}else if(k==='blocked_slots'){if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).length>90)return fail('Blocchi non validi');for(const [d,slots] of Object.entries(v)){if(!/^\d{4}-\d{2}-\d{2}$/.test(d)||!Array.isArray(slots)||slots.length>100||slots.some(t=>!/^([01]\d|2[0-3]):[0-5]\d$/.test(t)))return fail('Fasce bloccate non valide');}val=JSON.stringify(v);}else if(k==='closed_dates'){if(!Array.isArray(v)||v.length>365||v.some(x=>!/^\d{4}-\d{2}-\d{2}$/.test(x)))return fail('Date chiusura non valide');val=JSON.stringify(v);}else if(k==='pickup_schedule'){if(typeof v!=='object'||v===null||Array.isArray(v))return fail('Orario non valido');for(const ranges of Object.values(v)){if(!Array.isArray(ranges)||ranges.length>5)return fail('Intervalli orari non validi');for(const r of ranges){if(!Array.isArray(r)||r.length!==2||r.some(t=>!/^([01]\d|2[0-3]):[0-5]\d$/.test(t))||minOf(r[0])>minOf(r[1]))return fail('Fasce orarie non valide');}}val=JSON.stringify(v);}else return fail(`Impostazione non modificabile: ${k}`);updates.push([k,val]);}
    const after={...(await settings(env.DB)),...Object.fromEntries(updates)};if(after.delivery_order_start>after.delivery_order_end)return fail('L’inizio della fascia domicilio deve precedere la fine');if(after.delivery_enabled==='true'&&!(await zones(env.DB)).length)return fail('Attiva almeno una zona di consegna prima di abilitare il domicilio');
    await env.DB.batch(updates.map(([k,v])=>env.DB.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind(k,v)));return out({ok:true});}
-  if(p==='/api/admin/category'&&m==='POST'){const b=await body(req),id=text(b.id,60);const c=await env.DB.prepare('SELECT * FROM categories WHERE id=?').bind(id).first();if(!c)return fail('Categoria non trovata');const included=num(b.included_count,0,20,-1),extra=num(b.extra_cents,0,100000,-1);if(included<0||extra<0)return fail('Prezzi o quantità non validi');if(c.selection_mode==='single'&&included!==1)return fail('La base deve includere una scelta');await env.DB.prepare('UPDATE categories SET included_count=?,extra_cents=? WHERE id=?').bind(included,extra,id).run();return out({ok:true});}
+  if(p==='/api/admin/category'&&m==='POST'){const b=await body(req),id=text(b.id,60);const c=await env.DB.prepare('SELECT * FROM categories WHERE id=?').bind(id).first();if(!c)return fail('Categoria non trovata');const included=num(b.included_count,0,20,-1),extra=num(b.extra_cents,0,100000,-1);if(included<0||extra<0)return fail('Prezzi o quantità non validi');if(c.selection_mode==='single'&&included<1)return fail('La base deve includere almeno una scelta');if(c.selection_mode==='sauce'){await env.DB.batch([['sauce_soy_included',included],['sauce_extra_cents',extra]].map(([k,v])=>env.DB.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind(k,String(v))));return out({ok:true});}await env.DB.prepare('UPDATE categories SET included_count=?,extra_cents=? WHERE id=?').bind(included,extra,id).run();return out({ok:true});}
   return fail('Funzione non trovata',404);
  }
  return fail('Percorso non trovato',404);

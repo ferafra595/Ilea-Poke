@@ -609,3 +609,21 @@ button.ops-live-card:hover,button.ops-live-card:focus-visible{border-color:#86a8
     text-align:center;
   }
 }
+
+/* Admin: layout leggibile anche su notebook e finestre ridotte. */
+#ingredientResults .ingredients{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px}
+#ingredientResults .ingredient{display:flex!important;flex-direction:column!important;align-items:stretch!important;gap:12px;padding:14px;min-width:0;height:auto}
+#ingredientResults .ingredient-identity{flex:none;display:flex;align-items:center;min-width:0;gap:12px}
+#ingredientResults .ingredient-identity>div{flex:1;min-width:0;overflow-wrap:anywhere}
+#ingredientResults .ingredient-identity strong{font-size:15px;line-height:1.35;display:block}
+#ingredientResults .ingredient-admin-thumb{float:none;margin:0;width:54px;height:54px;flex:0 0 54px}
+#ingredientResults .ingredient-status{font-size:12px;line-height:1.4;margin-top:3px;color:#365b3c}
+#ingredientResults .ingredient-status.is-unavailable{color:#943b31}
+#ingredientResults .ingredient-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%;gap:8px;align-items:stretch;justify-content:stretch}
+#ingredientResults .ingredient-actions .switch{grid-column:1/-1;display:flex;align-items:center;min-height:36px;font-size:13px;gap:9px;white-space:normal}
+#ingredientResults .ingredient-actions .switch input{flex:0 0 18px;width:18px;height:18px;margin:0}
+#ingredientResults .ingredient-actions .btn{width:100%;min-width:0;min-height:38px;white-space:normal;text-align:center;line-height:1.2;padding:8px;font-size:12px}
+#view [data-cat-form],#view #baseForm{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px}
+#view [data-cat-form] .field,#view #baseForm .field{flex:1 1 140px;min-width:0;max-width:260px}
+#view [data-cat-form] .btn,#view #baseForm .btn{min-height:44px}
+.ilea-dialog .field input[type=date],.ilea-dialog .field select{min-width:0;max-width:100%;width:100%;box-sizing:border-box}

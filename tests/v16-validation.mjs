@@ -7,7 +7,7 @@ import {phonePickerMarkup,initPhonePicker,getPhonePickerValue} from '../public/p
 const worker=readFileSync(new URL('../public/_worker.js',import.meta.url),'utf8');
 const admin=readFileSync(new URL('../public/admin.js',import.meta.url),'utf8');
 const app=readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
-const lib=new Function('crypto',worker.replace('export default {','const workerDefault = {')+';return {computeItems,slotAcceptable,orderEditChanges,recoveryCode,normalizePhone,customerPhoneKey};')(webcrypto);
+const lib=new Function('crypto',worker.replace('export default {','const workerDefault = {')+';return {computeItems,slotsFor,slotAcceptable,orderEditChanges,recoveryCode,normalizePhone,customerPhoneKey};')(webcrypto);
 const categories=[
  {id:'base',name:'Base',selection_mode:'single',included_count:1,extra_cents:0,ingredients:[{id:'riso',name:'Riso sushi',active:true,available:true,allergens:[]}]},
  {id:'proteine',name:'Proteine',selection_mode:'multi',included_count:2,extra_cents:300,ingredients:[{id:'salmone',name:'Salmone',active:true,available:true,allergens:[]},{id:'tonno',name:'Tonno',active:true,available:true,allergens:[]}]},
@@ -218,3 +218,6 @@ test('stampa: una pagina A5 separata per ogni Poké, incluse quantità multiple'
  assert.ok(admin.includes('.ticket-sheet:last-of-type{break-after:auto'));
  assert.ok(admin.includes('Stampa '+ "'+bowls.length+'" +' comande A5'));
 });
+
+test('regole salse personalizzabili, inclusi valori zero',()=>{const input=[{quantity:1,selections:{...picks,salse:[{id:'salsa-soia',quantity:2},{id:'philadelphia',quantity:1}]}}];assert.equal(lib.computeItems(input,categories,{...config,sauce_soy_included:'2',sauce_extra_cents:'125'}).total,1125);assert.equal(lib.computeItems(input,categories,{...config,sauce_soy_included:'0',sauce_extra_cents:'0'}).total,1000);});
+test('correzione amministrativa su data storica senza riaprire gli ordini pubblici',()=>{const d='2020-01-03',s={orders_enabled:'true',pickup_schedule:JSON.stringify({5:[['19:00','20:00']]}),slot_minutes:'30',slot_capacity:'5'};assert.deepEqual(lib.slotsFor(d,s,{}),[]);assert.deepEqual(lib.slotsFor(d,s,{'19:30':5},d).map(x=>x.time),['19:00','20:00']);assert.deepEqual(lib.slotsFor(d,s,{},'2020-01-02'),[]);assert.deepEqual(lib.slotsFor(d,{...s,blocked_slots:JSON.stringify({[d]:['19:00']})},{},d).map(x=>x.time),['19:30','20:00']);});
