@@ -629,3 +629,20 @@ button.ops-live-card:hover,button.ops-live-card:focus-visible{border-color:#86a8
 .ilea-dialog .field input[type=date],.ilea-dialog .field select{min-width:0;max-width:100%;width:100%;box-sizing:border-box}
 
 .meal-slot-group{grid-column:1/-1;min-width:0;margin:6px 0}.meal-slot-group>strong{display:block;margin:0 0 8px;font-size:16px}.meal-slot-group .slots{display:grid;grid-template-columns:repeat(auto-fit,minmax(95px,1fr));gap:8px}#lunchForm>.switch{margin:12px 0 18px}
+
+/* Public cart: keep all controls inside the card at every sidebar width. */
+#summaryContent{min-width:0;max-width:100%}
+#summaryContent .cartitem{min-width:0;max-width:100%;padding:14px;display:grid;gap:12px;container-type:inline-size}
+#summaryContent .cartitem-heading{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:6px 12px;min-width:0}
+#summaryContent .cartitem-heading b{margin:0;font-size:17px;white-space:nowrap}
+#summaryContent .cartitem-heading strong{font-size:17px;white-space:nowrap;font-variant-numeric:tabular-nums}
+#summaryContent .cartitem-description{display:block;min-width:0;overflow-wrap:anywhere;font-size:13px;line-height:1.55}
+#summaryContent .cartitem-quantity-row{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+#summaryContent .cartitem-quantity{display:flex;align-items:center;gap:10px}
+#summaryContent .cartitem-quantity b{margin:0;min-width:18px;text-align:center;font-variant-numeric:tabular-nums}
+#summaryContent .cartitem-quantity .qtybtn{flex:none;width:38px;height:40px}
+#summaryContent .cartitem-unit{font-size:13px;color:#627363;white-space:nowrap}
+#summaryContent .cartitem-tools{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;border-top:1px solid #e5eae3;padding-top:12px;min-width:0}
+#summaryContent .cartitem-tools .btn{width:100%;min-width:0;padding:8px 4px;min-height:40px;font-size:12px;white-space:normal;overflow-wrap:anywhere;text-align:center;line-height:1.2;margin:0}
+@container (max-width:245px){#summaryContent .cartitem-tools{grid-template-columns:repeat(2,minmax(0,1fr))}#summaryContent .cartitem-tools [data-remove]{grid-column:1/-1}}
+#summaryContent .summaryrow.total{flex-wrap:wrap;align-items:baseline}
