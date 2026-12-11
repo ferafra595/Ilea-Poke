@@ -485,8 +485,8 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
     const active=rows.filter(o=>ACTIVE_STATUSES.includes(o.status));
     const used={},pickup=[],delivery=[],now=localParts();
     for(const o of active){const qty=bowlCount(parse(o.items_json,[]));used[o.pickup_time]=(used[o.pickup_time]||0)+qty;const x={...orderView(o,true),bowls:qty,overdue:date<now.date||(date===now.date&&o.pickup_time<now.time)};(o.fulfillment_type==='delivery'?delivery:pickup).push(x);}
-    const capacity=num((await settings(env.DB)).slot_capacity,1,500,20);
-    return out({date,capacity,slots:Object.entries(used).sort(([a],[b])=>a.localeCompare(b)).map(([time,bowls])=>({time,bowls,remaining:Math.max(0,capacity-bowls)})),pickup,delivery,pending:active.filter(x=>x.status==='pending').length,bowls:active.reduce((n,x)=>n+bowlCount(parse(x.items_json,[])),0),overdue:[...pickup,...delivery].filter(x=>x.overdue).length});
+    const s=await settings(env.DB),capacity=mealRules(s,'19:00').cap,lunch_capacity=mealRules(s,'12:00').cap;
+    return out({date,capacity,lunch_capacity,lunch_enabled:s.lunch_enabled==='true',slots:Object.entries(used).sort(([a],[b])=>a.localeCompare(b)).map(([time,bowls])=>{const cap=mealRules(s,time).cap;return {time,bowls,capacity:cap,remaining:Math.max(0,cap-bowls)};}),pickup,delivery,pending:active.filter(x=>x.status==='pending').length,bowls:active.reduce((n,x)=>n+bowlCount(parse(x.items_json,[])),0),overdue:[...pickup,...delivery].filter(x=>x.overdue).length});
   }
   if(p==='/api/admin/events'&&m==='GET'){
     const id=text(url.searchParams.get('id'),30),known=await env.DB.prepare('SELECT public_id FROM orders WHERE public_id=?').bind(id).first();if(!known)return fail('Ordine non trovato',404);
