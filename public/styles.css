@@ -646,3 +646,6 @@ button.ops-live-card:hover,button.ops-live-card:focus-visible{border-color:#86a8
 #summaryContent .cartitem-tools .btn{width:100%;min-width:0;padding:8px 4px;min-height:40px;font-size:12px;white-space:normal;overflow-wrap:anywhere;text-align:center;line-height:1.2;margin:0}
 @container (max-width:245px){#summaryContent .cartitem-tools{grid-template-columns:repeat(2,minmax(0,1fr))}#summaryContent .cartitem-tools [data-remove]{grid-column:1/-1}}
 #summaryContent .summaryrow.total{flex-wrap:wrap;align-items:baseline}
+
+#systemNotice:not(.hidden){font-size:13px;line-height:1.45;margin-bottom:12px;overflow-wrap:anywhere}
+#slots [data-retry-slots]{grid-column:1/-1;justify-self:start}

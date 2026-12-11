@@ -152,11 +152,11 @@ function slotsFor(date,s,counts,editDate=null){const parsed=new Date(date+'T12:0
  const blocked=parse(s.blocked_slots,{});const blockedToday=Array.isArray(blocked[date])?blocked[date]:[];
  const daySchedule=serviceRanges(s,date);
  const nowM=minOf(now.time);
- const result=[];
+ const result=[],seen=new Set();
  for(const range of daySchedule){if(!Array.isArray(range)||range.length!==2||!/^\d\d:\d\d$/.test(range[0])||!/^\d\d:\d\d$/.test(range[1]))continue;
-   const rules=mealRules(s,range[0]);for(let m=minOf(range[0]);m<=minOf(range[1]);m+=rules.step){const slot=clock(m);if(date===now.date&&date!==editDate&&m<nowM+rules.lead)continue; const remaining=rules.cap-(counts[slot]||0);if(remaining>0&&!blockedToday.includes(slot))result.push({time:slot,service:mealFor(slot),remaining,capacity:rules.cap,pickup_grace:rules.grace});}
+   const rules=mealRules(s,range[0]);for(let m=minOf(range[0]);m<=minOf(range[1]);m+=rules.step){const slot=clock(m);if(seen.has(slot))continue;seen.add(slot);if(date===now.date&&date!==editDate&&m<nowM+rules.lead)continue; const remaining=rules.cap-(counts[slot]||0);if(remaining>0&&!blockedToday.includes(slot))result.push({time:slot,service:mealFor(slot),remaining,capacity:rules.cap,pickup_grace:rules.grace});}
  }
- return result;
+ return result.sort((a,b)=>a.time.localeCompare(b.time));
 }
 function deliveryWindow(s,service='dinner'){const lunch=service==='lunch'&&s.lunch_enabled==='true',start=lunch?(s.lunch_delivery_start||'09:00'):(s.delivery_order_start||'15:00'),end=lunch?(s.lunch_delivery_end||'11:30'):(s.delivery_order_end||'19:30'),now=localParts().time,enabled=s.delivery_enabled==='true';return {enabled,start,end,open:enabled&&now>=start&&now<=end};}
 async function zones(db,all=false){return (await db.prepare(`SELECT id,name,postal_codes,fee_cents,active,sort_order FROM delivery_zones ${all?'':'WHERE active=1'} ORDER BY sort_order,name`).all()).results;}
