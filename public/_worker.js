@@ -1,5 +1,6 @@
 const JSON_HEADERS={'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer'};
 const ACTIVE_STATUSES=['pending','accepted','preparing','ready'];
+const UNPAID_DELIVERED_SQL="status='completed' AND payment_status='unpaid'";
 const MANAGE_STATUSES=['accepted','completed','cancelled','no_show'];
 const encode = s => new TextEncoder().encode(s);
 const money = cents => (cents/100).toFixed(2).replace('.',',');
@@ -483,10 +484,11 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
     if(!/^\d{4}-\d{2}-\d{2}$/.test(date))return fail('Data operativa non valida',400);
     const rows=(await env.DB.prepare("SELECT * FROM orders WHERE pickup_date=? ORDER BY pickup_time ASC,created_at ASC LIMIT 500").bind(date).all()).results;
     const active=rows.filter(o=>ACTIVE_STATUSES.includes(o.status));
+    const unpaidDelivered=await env.DB.prepare('SELECT COUNT(*) AS n FROM orders WHERE '+UNPAID_DELIVERED_SQL).first();
     const used={},pickup=[],delivery=[],now=localParts();
     for(const o of active){const qty=bowlCount(parse(o.items_json,[]));used[o.pickup_time]=(used[o.pickup_time]||0)+qty;const x={...orderView(o,true),bowls:qty,overdue:date<now.date||(date===now.date&&o.pickup_time<now.time)};(o.fulfillment_type==='delivery'?delivery:pickup).push(x);}
     const s=await settings(env.DB),capacity=mealRules(s,'19:00').cap,lunch_capacity=mealRules(s,'12:00').cap;
-    return out({date,capacity,lunch_capacity,lunch_enabled:s.lunch_enabled==='true',slots:Object.entries(used).sort(([a],[b])=>a.localeCompare(b)).map(([time,bowls])=>{const cap=mealRules(s,time).cap;return {time,bowls,capacity:cap,remaining:Math.max(0,cap-bowls)};}),pickup,delivery,pending:active.filter(x=>x.status==='pending').length,bowls:active.reduce((n,x)=>n+bowlCount(parse(x.items_json,[])),0),overdue:[...pickup,...delivery].filter(x=>x.overdue).length});
+    return out({date,capacity,lunch_capacity,lunch_enabled:s.lunch_enabled==='true',slots:Object.entries(used).sort(([a],[b])=>a.localeCompare(b)).map(([time,bowls])=>{const cap=mealRules(s,time).cap;return {time,bowls,capacity:cap,remaining:Math.max(0,cap-bowls)};}),pickup,delivery,unpaid_delivered:Number(unpaidDelivered?.n||0),pending:active.filter(x=>x.status==='pending').length,bowls:active.reduce((n,x)=>n+bowlCount(parse(x.items_json,[])),0),overdue:[...pickup,...delivery].filter(x=>x.overdue).length});
   }
   if(p==='/api/admin/events'&&m==='GET'){
     const id=text(url.searchParams.get('id'),30),known=await env.DB.prepare('SELECT public_id FROM orders WHERE public_id=?').bind(id).first();if(!known)return fail('Ordine non trovato',404);
@@ -527,7 +529,7 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
     const page=num(url.searchParams.get('page'),1,100000,1),pageSize=50,values=[];
     let where=' WHERE 1=1';
     if(date!=='all'){where+=' AND pickup_date=?';values.push(date);}
-    if(filter!=='all'){where+=' AND status=?';values.push(filter);}const meal=url.searchParams.get('meal');if(meal==='lunch')where+=" AND pickup_time<'16:00'";else if(meal==='dinner')where+=" AND pickup_time>='16:00'";
+    if(filter==='unpaid_delivered'){where+=' AND '+UNPAID_DELIVERED_SQL;}else if(filter!=='all'){where+=' AND status=?';values.push(filter);}const meal=url.searchParams.get('meal');if(meal==='lunch')where+=" AND pickup_time<'16:00'";else if(meal==='dinner')where+=" AND pickup_time>='16:00'";
     if(search){where+=" AND (customer_name LIKE ? OR phone LIKE ? OR public_id LIKE ? OR delivery_address_json LIKE ?)";values.push(...Array(4).fill('%'+search.replace(/[%_]/g,'')+'%'));}
     const count=await env.DB.prepare('SELECT COUNT(*) AS n FROM orders'+where).bind(...values).first();
     const rows=(await env.DB.prepare('SELECT orders.*, (SELECT cm.last_confirmed_at FROM order_communications cm WHERE cm.order_id=orders.public_id) AS customer_notified_at, EXISTS(SELECT 1 FROM order_events e WHERE e.order_id=orders.public_id AND e.event_type IN (\'order_edited\',\'rescheduled\',\'delivery_route_set\') AND ((SELECT cm.last_confirmed_at FROM order_communications cm WHERE cm.order_id=orders.public_id) IS NULL OR e.created_at > (SELECT cm.last_confirmed_at FROM order_communications cm WHERE cm.order_id=orders.public_id))) AS needs_customer_notice FROM orders'+where+" ORDER BY CASE WHEN status='pending' THEN 0 WHEN status IN ('accepted','preparing','ready') THEN 1 ELSE 2 END,pickup_date DESC,pickup_time ASC,created_at ASC LIMIT ? OFFSET ?").bind(...values,pageSize,(page-1)*pageSize).all()).results;

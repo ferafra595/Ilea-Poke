@@ -258,3 +258,19 @@ test('stampa: totale di ciascuna Poké con consegna, senza alterare il totale or
  await printOrder(o.id);
  assert.deepEqual(rows(),['Non disponibile','Non disponibile']);
 });
+
+test('da incassare: conteggio globale e filtro server prima della paginazione',()=>{
+ const predicate=new Function(worker.slice(0,worker.indexOf('const encode'))+';return UNPAID_DELIVERED_SQL;')();
+ assert.equal(predicate,"status='completed' AND payment_status='unpaid'");
+ const operations=worker.slice(worker.indexOf("if(p==='/api/admin/operations'"),worker.indexOf("if(p==='/api/admin/events'"));
+ assert.ok(operations.includes("'SELECT COUNT(*) AS n FROM orders WHERE '+UNPAID_DELIVERED_SQL"));
+ assert.ok(operations.includes('unpaid_delivered:Number(unpaidDelivered?.n||0)'));
+ const archive=worker.slice(worker.indexOf("if(p==='/api/admin/orders'"),worker.indexOf("if(p==='/api/admin/order-detail'"));
+ assert.ok(archive.indexOf("if(filter==='unpaid_delivered'){where+=' AND '+UNPAID_DELIVERED_SQL;}")<archive.indexOf('SELECT COUNT(*) AS n FROM orders'));
+ assert.ok(archive.includes("if(filter==='unpaid_delivered'){where+=' AND '+UNPAID_DELIVERED_SQL;}"));
+ assert.ok(admin.includes("['unpaid_delivered','Da incassare']"));
+ assert.ok(admin.includes("['Da incassare',data.unpaid_delivered"));
+ assert.ok(admin.includes("date='all';filter=quickView==='unpaid_delivered'?'unpaid_delivered':'all'"));
+ assert.ok(admin.includes("if(requestPage>(data.pages??1)){orderPage=data.pages??1;refreshAgain=true;return;}"));
+ assert.ok(admin.includes("flash('Pagamento registrato');await fetchOrders(false,true);"));
+});

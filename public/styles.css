@@ -357,7 +357,7 @@ html,body{width:100%;max-width:100%;overflow-x:clip}
 @media(max-width:680px){.route-stop{align-items:flex-start;flex-direction:column}.route-stop>*{min-width:0}.slot-capacity{font-size:10px}}
 
 /* Ilèa V13 — dashboard operativa, clienti, carico cucina e giri */
-.ops-main-kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin-bottom:15px}
+.ops-main-kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px;margin-bottom:15px}
 .ops-live-card{background:#fff;border:1px solid #e2e9e1;border-radius:18px;padding:17px;min-width:0;display:flex;flex-direction:column;gap:8px}
 .ops-live-card span{font-size:12px;color:#657a69;line-height:1.4}.ops-live-card strong{font-size:29px;color:#243e30;line-height:1}
 .ops-live-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
@@ -379,7 +379,8 @@ html,body{width:100%;max-width:100%;overflow-x:clip}
 .route-load{padding:15px;border:1px solid #e1e9df;border-radius:16px;margin-top:16px}.route-load-zone{padding:12px 0;border-top:1px solid #e3ebe2;margin-top:10px}.route-load-zone .muted{margin-top:7px}
 .hero-method-notice{font-size:13px;line-height:1.5;color:#41624a;background:#edf4e9;border-radius:12px;padding:12px 14px;margin-top:12px}
 .order-card[hidden],.delivery-group-title[hidden]{display:none!important}
-@media(max-width:1050px){.ops-main-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}.ops-live-columns{grid-template-columns:1fr}}
+@media(max-width:1200px){.ops-main-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:1050px){.ops-live-columns{grid-template-columns:1fr}}
 @media(max-width:650px){.ops-main-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.ops-live-card{padding:13px}.ops-live-card strong{font-size:25px}.ops-slot-list{grid-template-columns:1fr}.ops-fast-search{display:grid;grid-template-columns:1fr}.ops-fast-search input{min-width:0;width:100%}.ops-fast-search .row{display:flex;flex-wrap:wrap}.ops-next-item{align-items:start}.ops-next-item .tag{font-size:10px}.ops-time{font-size:18px}.customer-row{align-items:flex-start;flex-direction:column;gap:10px}.customer-detail-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}.customer-detail-kpis>div{padding:9px}.customer-detail-kpis strong{font-size:17px}.service-stats{grid-template-columns:1fr}.ilea-customer-dialog .row{align-items:stretch}.ilea-customer-dialog .btn{width:100%}}
 
 .reorder-customer-profile{background:#eef4e9;border:1px solid #dce8d8;border-radius:16px;padding:18px;margin:12px 0}
