@@ -232,3 +232,29 @@ test('fasce sovrapposte o adiacenti non duplicano gli slot',()=>{const d='2020-0
 test('protezione connessione, richieste obsolete e recupero menu',()=>{assert.ok(admin.includes('orderConnection(false)'));assert.ok(admin.includes('AbortController'));assert.ok(app.includes('seq!==slotSequence||!el.isConnected'));assert.ok(app.includes('data-retry-slots'));assert.ok(app.includes('id="retryMenu"'));assert.ok(app.includes('request_id:pendingRequestId'));assert.ok(worker.includes('WHERE client_request_id=?'));});
 
 test('dettaglio consegna condiviso fra WhatsApp e comande A5',()=>{const start=admin.indexOf('function deliveryCostBreakdown('),end=admin.indexOf('function whatsappUrl(',start);assert.ok(start>=0&&end>start);const {deliveryCostBreakdown,deliveryCostLabel}=new Function('eur',admin.slice(start,end)+';return {deliveryCostBreakdown,deliveryCostLabel};')(n=>(n/100).toFixed(2)+' EUR');const one={fulfillment_type:'delivery',items:[{quantity:1,unit_cents:1200}],delivery_fee_cents:200,total_cents:1400};assert.deepEqual(deliveryCostBreakdown(one),{count:1,fee:200,unit:200,subtotal:1200});const many={...one,items:[{quantity:2,unit_cents:1200},{quantity:1,unit_cents:1400}],delivery_fee_cents:600,total_cents:4400};assert.deepEqual(deliveryCostBreakdown(many),{count:3,fee:600,unit:200,subtotal:3800});assert.match(deliveryCostLabel(deliveryCostBreakdown(many)),/6.00 EUR.*3 Poké.*2.00 EUR per Poké/);assert.equal(deliveryCostBreakdown({...one,fulfillment_type:'pickup'}),null);assert.equal(deliveryCostBreakdown({...many,delivery_fee_cents:undefined}).fee,600);assert.ok(admin.includes('ticket-unit-fee'));assert.ok(admin.includes('ticket-delivery-fee'));});
+
+test('stampa: totale di ciascuna Poké con consegna, senza alterare il totale ordine',async()=>{
+ const start=admin.indexOf('async function printOrder('),end=admin.indexOf('function ingredientPhotoSrc(',start);
+ const costsStart=admin.indexOf('function deliveryCostBreakdown('),costsEnd=admin.indexOf('function whatsappUrl(',costsStart);
+ let html='';
+ const orders=[];
+ const window={open:()=>({document:{open(){},write(value){html=value;},close(){}}})};
+ const eur=n=>(n/100).toFixed(2).replace('.',',')+' €';
+ const printOrder=new Function('orders','window','eur','esc','deliveryAddressText',admin.slice(costsStart,costsEnd)+admin.slice(start,end)+';return printOrder;')(orders,window,eur,String,()=> 'Indirizzo di test');
+ const o={id:'test',date:'2026-12-18',time:'19:45',fulfillment_type:'delivery',delivery_fee_cents:400,total_cents:2850,items:[{quantity:1,unit_cents:1250},{quantity:1,unit_cents:1200}]};
+ orders.push(o);
+ await printOrder(o.id);
+ const rows=()=>[...html.matchAll(/<div class="ticket-unit-total"><span>TOTALE SINGOLA POKÉ \+ CONSEGNA<\/span><strong>(.*?)<\/strong><\/div>/g)].map(m=>m[1]);
+ assert.deepEqual(rows(),['14,50 €','14,00 €']);
+ assert.equal(html.split('TOTALE INTERO ORDINE: 28,50 €').length-1,2);
+ o.items=[{quantity:2,unit_cents:1250}];o.total_cents=2900;
+ await printOrder(o.id);
+ assert.deepEqual(rows(),['14,50 €','14,50 €']);
+ o.fulfillment_type='pickup';o.delivery_fee_cents=0;o.total_cents=2500;
+ await printOrder(o.id);
+ assert.deepEqual(rows(),[]);
+ assert.ok(!html.includes('Consegna singola Poké:'));
+ o.fulfillment_type='delivery';o.delivery_fee_cents=400;o.total_cents=2900;o.items=[{quantity:2,unit_cents:null}];
+ await printOrder(o.id);
+ assert.deepEqual(rows(),['Non disponibile','Non disponibile']);
+});

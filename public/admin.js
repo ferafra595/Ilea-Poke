@@ -373,6 +373,7 @@ async function printOrder(id,jobId=null){
    '<div class="ingredient-line"><strong>'+esc(cat.category).toUpperCase()+':</strong> '+
    cat.selected.map(x=>esc(x.name)+(x.quantity>1?' ×'+x.quantity:'')).join(', ')+'</div>'
   ).join('');
+  const unitCents=it.unit_cents!=null&&Number.isSafeInteger(Number(it.unit_cents))&&Number(it.unit_cents)>=0?Number(it.unit_cents):null;
   return '<article class="ticket-sheet">'+
    '<header><h1>ILÈA RESORT · CUCINA</h1><p class="order-code">COMANDA '+esc(o.id)+'</p>'+
    '<div class="order-fulfillment '+(delivery?'is-delivery':'is-pickup')+'">'+label+'</div>'+
@@ -382,7 +383,9 @@ async function printOrder(id,jobId=null){
    '<p><strong>Indirizzo di consegna:</strong> '+(address||'Non disponibile')+'</p>':'')+'</header>'+
    '<section class="single-bowl"><h2>1 × STARTER BOWL '+recipe+'</h2>'+
    (quantity>1?'<p class="portion">Porzione '+unit+' di '+quantity+' della stessa ricetta</p>':'')+
-   ingredients+'<div class="bowl-unit-price"><span>PREZZO SINGOLO POKÉ</span><strong>'+(it.unit_cents!=null&&Number.isSafeInteger(Number(it.unit_cents))&&Number(it.unit_cents)>=0?eur(Number(it.unit_cents)):'Non disponibile')+'</strong></div>'+(delivery&&deliveryCosts.unit!==null?'<div class="ticket-unit-fee">Consegna singola Poké: <strong>'+eur(deliveryCosts.unit)+'</strong></div>':'')+'</section>'+
+   ingredients+'<div class="bowl-unit-price"><span>PREZZO SINGOLO POKÉ</span><strong>'+(unitCents!==null?eur(unitCents):'Non disponibile')+'</strong></div>'+
+   (delivery&&deliveryCosts.unit!==null?'<div class="ticket-unit-fee">Consegna singola Poké: <strong>'+eur(deliveryCosts.unit)+'</strong></div>':'')+
+   (delivery?'<div class="ticket-unit-total"><span>TOTALE SINGOLA POKÉ + CONSEGNA</span><strong>'+(unitCents!==null&&deliveryCosts.unit!==null?eur(unitCents+deliveryCosts.unit):'Non disponibile')+'</strong></div>':'')+'</section>'+
    '<footer><div class="kitchen-notes"><strong>NOTE CUCINA</strong><p>'+notes+'</p></div>'+
    (delivery?'<p class="ticket-delivery-fee">'+(deliveryCosts.subtotal!==null?'SUBTOTALE POKÉ: '+eur(deliveryCosts.subtotal)+' · ':'')+esc(deliveryCostLabel(deliveryCosts))+'</p>':'')+
    '<p class="order-total">TOTALE INTERO ORDINE: '+total+'</p>'+
@@ -398,7 +401,7 @@ async function printOrder(id,jobId=null){
  '.single-bowl{border-top:1px dashed #888;border-bottom:1px dashed #888;margin:13px 0;padding:13px 0}'+
  'h2{font-size:21px;line-height:1.2;margin:0 0 12px}.ingredient-line{font-size:24px;line-height:1.35;margin:10px 0;font-weight:400}.ingredient-line strong{font-weight:800}'+
  '.bowl-unit-price{display:flex;justify-content:space-between;align-items:center;gap:8px;border-top:1px solid #bbb;padding-top:7px;margin-top:8px;font-size:15px;font-weight:700}.bowl-unit-price strong{font-size:19px;white-space:nowrap}'+
- '.ticket-unit-fee{display:flex;justify-content:space-between;gap:8px;font-size:13px;margin-top:3px}.ticket-delivery-fee{font-size:13px;font-weight:700;line-height:1.3;margin:5px 0}.portion{font-size:13px;color:#444;margin:-5px 0 10px}.ticket-sheet footer{margin-top:auto;padding-top:12px}'+
+ '.ticket-unit-fee{display:flex;justify-content:space-between;gap:8px;font-size:13px;margin-top:3px}.ticket-unit-total{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:14px;font-weight:800;border-top:1px solid #bbb;padding-top:4px;margin-top:4px}.ticket-unit-total strong{font-size:18px;white-space:nowrap}.ticket-delivery-fee{font-size:13px;font-weight:700;line-height:1.3;margin:5px 0}.portion{font-size:13px;color:#444;margin:-5px 0 10px}.ticket-sheet footer{margin-top:auto;padding-top:12px}'+
  '.kitchen-notes{border-bottom:1px dashed #aaa;padding-bottom:7px}.kitchen-notes strong{font-size:15px}'+
  '.order-total{font-weight:800;font-size:17px;margin-top:12px}.ticket-count{font-size:12px;color:#555;margin-top:9px}'+
  '.print-toolbar{position:sticky;bottom:0;padding:14px;background:#fff;box-shadow:0 -4px 20px #0001;text-align:center}'+
