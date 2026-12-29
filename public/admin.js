@@ -389,7 +389,7 @@ async function printOrder(id,jobId=null){
    cat.selected.map(x=>esc(x.name)+(x.quantity>1?' ×'+x.quantity:'')).join(', ')+'</div>'
   ).join('');
   const unitCents=it.unit_cents!=null&&Number.isSafeInteger(Number(it.unit_cents))&&Number(it.unit_cents)>=0?Number(it.unit_cents):null;
-  return '<article class="ticket-sheet">'+
+  return '<article class="ticket-sheet"><div class="ticket-content">'+
    '<header><h1>ILÈA RESORT · CUCINA</h1><p class="order-code">COMANDA '+esc(o.id)+'</p>'+
    '<div class="order-fulfillment '+(delivery?'is-delivery':'is-pickup')+'">'+label+'</div>'+
    '<p class="order-time">'+when+'</p>'+
@@ -405,31 +405,33 @@ async function printOrder(id,jobId=null){
    (delivery?'<p class="ticket-delivery-fee">'+(deliveryCosts.subtotal!==null?'SUBTOTALE POKÉ: '+eur(deliveryCosts.subtotal)+' · ':'')+esc(deliveryCostLabel(deliveryCosts))+'</p>':'')+
    '<p class="order-total">TOTALE INTERO ORDINE: '+total+'</p>'+
    '<p class="ticket-count">Poké '+(i+1)+' di '+bowls.length+' · 1 foglio per Poké</p></footer>'+
-   '</article>';
+   '</div></article>';
  }).join('');
  const html='<!doctype html><html lang="it"><head><meta charset="UTF-8">'+
  '<meta name="viewport" content="width=device-width, initial-scale=1">'+
  '<title>Comande '+esc(o.id)+' · '+bowls.length+' Poké</title><style>'+
  '*{box-sizing:border-box}html,body{margin:0;width:100%;font-family:Arial,Helvetica,sans-serif;color:#111;background:#eaece8}'+
- '.ticket-sheet{width:148mm;min-height:210mm;margin:16px auto;padding:10mm 9mm;background:#fff;box-shadow:0 6px 24px #172a201a;display:flex;flex-direction:column;overflow-wrap:anywhere}'+
- 'h1{font-size:21px;line-height:1.15;margin:0 0 8px}p{font-size:15px;line-height:1.4;margin:5px 0}.ticket-sheet header p{font-size:16px;line-height:1.35}.order-code,.order-time{font-weight:750}.order-fulfillment{font-size:22px;font-weight:800;line-height:1.15;text-align:center;border:2px solid #111;padding:5px 6px;margin:6px 0;color:#111;background:#fff}.order-fulfillment.is-delivery{border:3px solid #111;background:#111;color:#fff}'+
- '.single-bowl{border-top:1px dashed #888;border-bottom:1px dashed #888;margin:13px 0;padding:13px 0}'+
- 'h2{font-size:21px;line-height:1.2;margin:0 0 12px}.ingredient-line{font-size:24px;line-height:1.35;margin:10px 0;font-weight:400}.ingredient-line strong{font-weight:800}'+
- '.bowl-unit-price{display:flex;justify-content:space-between;align-items:center;gap:8px;border-top:1px solid #bbb;padding-top:7px;margin-top:8px;font-size:15px;font-weight:700}.bowl-unit-price strong{font-size:19px;white-space:nowrap}'+
- '.ticket-unit-fee{display:flex;justify-content:space-between;gap:8px;font-size:13px;margin-top:3px}.ticket-unit-total{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:14px;font-weight:800;border-top:1px solid #bbb;padding-top:4px;margin-top:4px}.ticket-unit-total strong{font-size:18px;white-space:nowrap}.ticket-delivery-fee{font-size:13px;font-weight:700;line-height:1.3;margin:5px 0}.portion{font-size:13px;color:#444;margin:-5px 0 10px}.ticket-sheet footer{margin-top:auto;padding-top:12px}'+
- '.kitchen-notes{border-bottom:1px dashed #aaa;padding-bottom:7px}.kitchen-notes strong{font-size:15px}'+
- '.order-total{font-weight:800;font-size:17px;margin-top:12px}.ticket-count{font-size:12px;color:#555;margin-top:9px}'+
+ '.ticket-sheet{width:148mm;min-height:210mm;margin:16px auto;padding:10mm;background:#fff;box-shadow:0 6px 24px #172a201a;overflow-wrap:anywhere}'+
+ '.ticket-content{display:flow-root;overflow-wrap:anywhere}'+
+ 'h1{font-size:19px;line-height:1.15;margin:0 0 5px}p{font-size:13px;line-height:1.3;margin:3px 0}.ticket-content header p{font-size:14px;line-height:1.3}.order-code,.order-time{font-weight:750}.order-fulfillment{font-size:20px;font-weight:800;line-height:1.15;text-align:center;border:2px solid #111;padding:4px 5px;margin:5px 0;color:#111;background:#fff}.order-fulfillment.is-delivery{border:3px solid #111;background:#111;color:#fff}'+
+ '.single-bowl{border-top:1px dashed #888;border-bottom:1px dashed #888;margin:8px 0;padding:8px 0}'+
+ 'h2{font-size:21px;line-height:1.2;margin:0 0 7px}.ingredient-line{font-size:21px;line-height:1.25;margin:5px 0;font-weight:400}.ingredient-line strong{font-weight:800}'+
+ '.bowl-unit-price{display:flex;justify-content:space-between;align-items:center;gap:8px;border-top:1px solid #bbb;padding-top:5px;margin-top:6px;font-size:14px;font-weight:700}.bowl-unit-price strong{font-size:18px;white-space:nowrap}'+
+ '.ticket-unit-fee{display:flex;justify-content:space-between;gap:8px;font-size:13px;margin-top:2px}.ticket-unit-total{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:14px;font-weight:800;border-top:1px solid #bbb;padding-top:3px;margin-top:3px}.ticket-unit-total strong{font-size:18px;white-space:nowrap}.ticket-delivery-fee{font-size:13px;font-weight:700;line-height:1.25;margin:4px 0}.portion{font-size:13px;color:#444;margin:0 0 5px}.ticket-content footer{padding-top:4px}'+
+ '.kitchen-notes{border-bottom:1px dashed #aaa;padding-bottom:4px}.kitchen-notes strong{font-size:14px}'+
+ '.order-total{font-weight:800;font-size:17px;margin-top:7px;break-inside:avoid}.ticket-count{font-size:11px;color:#555;margin-top:5px}'+
  '.print-toolbar{position:sticky;bottom:0;padding:14px;background:#fff;box-shadow:0 -4px 20px #0001;text-align:center}'+
  '.print-btn{display:inline-block;width:min(420px,100%);padding:14px;border:0;border-radius:10px;background:#254330;color:#fff;font-size:16px;font-weight:700;cursor:pointer}'+
- '@media(max-width:600px){.ticket-sheet{width:100%;min-height:0;margin:8px auto;padding:20px;box-shadow:none}.ingredient-line{font-size:21px}}'+
- '@page{size:A5 portrait;margin:0}'+
- '@media print{html,body{width:148mm;margin:0;padding:0;background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}'+
- '.ticket-sheet{width:148mm;height:210mm;min-height:210mm;max-height:210mm;overflow:hidden;padding:10mm 9mm;margin:0;box-shadow:none;border:0;break-inside:avoid;page-break-inside:avoid;break-after:page;page-break-after:always}'+
- '.ticket-sheet:last-of-type{break-after:auto;page-break-after:auto}.print-toolbar{display:none!important}'+
- 'h1{font-size:19px}h2{font-size:24px}p{font-size:13px}.ingredient-line{font-size:24px;margin:9px 0;line-height:1.3}'+
- '.bowl-unit-price{font-size:14px}.bowl-unit-price strong{font-size:18px}.order-total{font-size:15px}.ticket-count{font-size:11px}}'+
+ '@media screen and (max-width:600px){.ticket-sheet{width:100%;min-height:0;margin:8px auto;padding:20px;box-shadow:none}}'+
+ '@page{size:A5 portrait;margin:7mm}'+
+ '@media print{html,body{width:auto;margin:0;padding:0;background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}'+
+ '.ticket-sheet{width:128mm;max-width:100%;height:auto;min-height:0;padding:0;margin:0 auto;box-shadow:none;border:0;break-inside:avoid;page-break-inside:avoid;break-after:page;page-break-after:always}'+
+ '.ticket-content{width:128mm;max-width:100%;margin:0 auto;zoom:var(--print-scale,1)}'+
+ '.ticket-sheet:last-of-type{break-after:auto;page-break-after:auto}.print-toolbar{display:none!important}}'+
  '</style></head><body>'+pages+
  '<div class="print-toolbar"><button class="print-btn" onclick="window.print()">Stampa '+bowls.length+' comande A5</button></div>'+
+ // Misura ogni comanda alla larghezza di stampa; 186mm lasciano altri 10mm di sicurezza oltre ai margini A5.
+ '<script>function fitTicketsForPrint(){var limit=186*96/25.4;document.querySelectorAll(".ticket-sheet > .ticket-content").forEach(function(content){var measure=content.cloneNode(true);measure.style.cssText="position:absolute;visibility:hidden;left:-20000px;top:0;width:128mm;max-width:none;zoom:1;margin:0;";document.body.appendChild(measure);var height=measure.getBoundingClientRect().height;measure.remove();content.style.setProperty("--print-scale",String(height>limit?Math.floor(limit/height*1000)/1000:1));});}window.addEventListener("beforeprint",fitTicketsForPrint);fitTicketsForPrint();<\/script>'+
  '</body></html>';
  w.document.open();w.document.write(html);w.document.close();
 }

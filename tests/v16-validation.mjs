@@ -213,7 +213,7 @@ test('stampa: una pagina A5 separata per ogni Poké, incluse quantità multiple'
  assert.ok(admin.includes('1 × STARTER BOWL'));
  assert.ok(admin.includes('NOTE CUCINA'));
  assert.ok(admin.includes('TOTALE INTERO ORDINE'));
- assert.ok(admin.includes('@page{size:A5 portrait;margin:0}'));
+ assert.ok(admin.includes('@page{size:A5 portrait;margin:7mm}'));
  assert.ok(admin.includes('break-after:page'));
  assert.ok(admin.includes('.ticket-sheet:last-of-type{break-after:auto'));
  assert.ok(admin.includes('Stampa '+ "'+bowls.length+'" +' comande A5'));
@@ -273,4 +273,39 @@ test('da incassare: conteggio globale e filtro server prima della paginazione',(
  assert.ok(admin.includes("date='all';filter=quickView==='unpaid_delivered'?'unpaid_delivered':'all'"));
  assert.ok(admin.includes("if(requestPage>(data.pages??1)){orderPage=data.pages??1;refreshAgain=true;return;}"));
  assert.ok(admin.includes("flash('Pagamento registrato');await fetchOrders(false,true);"));
+});
+
+test('stampa A5: margini di sicurezza, adattamento per singola pagina e nessun taglio rigido',()=>{
+ const start=admin.indexOf("'@media print{html,body{width:auto"),end=admin.indexOf("'</style></head><body>'+pages",start);
+ assert.ok(start>=0&&end>start);
+ const printCss=admin.slice(start,end);
+ assert.ok(printCss.includes('width:128mm;max-width:100%;height:auto;min-height:0'));
+ assert.ok(printCss.includes('zoom:var(--print-scale,1)'));
+ assert.ok(!printCss.includes('overflow:hidden'));
+ assert.ok(!printCss.includes('max-height:210mm'));
+ assert.ok(admin.includes('186*96/25.4'));
+ assert.ok(admin.includes('window.addEventListener("beforeprint",fitTicketsForPrint)'));
+ assert.ok(admin.includes('class="ticket-sheet"><div class="ticket-content"'));
+});
+
+test('adattamento A5: comande corte in scala originale, lunghe ridotte e ricalcolate prima della stampa',async()=>{
+ const start=admin.indexOf('async function printOrder('),end=admin.indexOf('function ingredientPhotoSrc(',start);
+ const costsStart=admin.indexOf('function deliveryCostBreakdown('),costsEnd=admin.indexOf('function whatsappUrl(',costsStart);
+ let html='';
+ const orders=[{id:'fit',date:'2026-12-28',time:'20:30',fulfillment_type:'delivery',delivery_fee_cents:400,total_cents:2900,items:[{quantity:2,unit_cents:1250}]}];
+ const popup={document:{open(){},write(value){html=value;},close(){}}};
+ const printOrder=new Function('orders','window','eur','esc','deliveryAddressText',admin.slice(costsStart,costsEnd)+admin.slice(start,end)+';return printOrder;')(orders,{open:()=>popup},String,String,()=> 'Test');
+ await printOrder('fit');
+ const script=html.match(/<script>([\s\S]*?)<\/script>/)[1];
+ let heights=[500,900],scales=[],removed=0,beforePrint;
+ const contents=heights.map((_,i)=>({cloneNode:()=>({style:{},getBoundingClientRect:()=>({height:heights[i]}),remove:()=>removed++}),style:{setProperty:(name,value)=>{assert.equal(name,'--print-scale');scales[i]=Number(value);}}}));
+ const document={querySelectorAll:()=>contents,body:{appendChild(){}}};
+ new Function('document','window',script)(document,{addEventListener:(event,fn)=>{assert.equal(event,'beforeprint');beforePrint=fn;}});
+ const limit=186*96/25.4;
+ assert.equal(scales[0],1);
+ assert.ok(scales[1]<1&&900*scales[1]<=limit);
+ heights=[1100,600];beforePrint();
+ assert.ok(1100*scales[0]<=limit);
+ assert.equal(scales[1],1);
+ assert.equal(removed,4);
 });
