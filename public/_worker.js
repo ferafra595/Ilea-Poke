@@ -475,7 +475,7 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
     const now=localParts();
     const pending=(await env.DB.prepare("SELECT public_id,customer_name,created_at,pickup_date,pickup_time FROM orders WHERE status='pending' ORDER BY created_at ASC LIMIT 100").all()).results;
     await ensureCommunicationSchema(env.DB);
-    const unnotified=(await env.DB.prepare("SELECT DISTINCT o.public_id,o.customer_name FROM order_events e JOIN orders o ON o.public_id=e.order_id LEFT JOIN order_communications cm ON cm.order_id=o.public_id WHERE e.event_type IN ('order_edited','rescheduled','delivery_route_set') AND o.status IN ('pending','accepted','preparing','ready') AND (cm.last_confirmed_at IS NULL OR e.created_at>cm.last_confirmed_at) ORDER BY o.public_id LIMIT 100").all()).results;
+    const unnotified=(await env.DB.prepare("SELECT o.public_id,o.customer_name FROM orders o LEFT JOIN order_communications cm ON cm.order_id=o.public_id WHERE o.status IN ('pending','accepted','preparing','ready') AND EXISTS(SELECT 1 FROM order_events e WHERE e.order_id=o.public_id AND e.event_type IN ('order_edited','rescheduled','delivery_route_set') AND (cm.last_confirmed_at IS NULL OR e.created_at>cm.last_confirmed_at)) ORDER BY o.public_id LIMIT 100").all()).results;
     const oldPending=pending.filter(x=>Date.now()-Date.parse(x.created_at)>8*60000);
     return out({pending_total:pending.length,pending_older_than_8_min:oldPending.length,pending_ids:oldPending.slice(0,10).map(x=>x.public_id),uncommunicated_changes:unnotified.length,uncommunicated_ids:unnotified.slice(0,10).map(x=>x.public_id),checked_at:now.date+' '+now.time});
   }
@@ -523,6 +523,11 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
   if(p==='/api/admin/ingredient-image'&&m==='DELETE'){
     const b=await body(req),id=text(b.id,70);await env.DB.prepare('DELETE FROM ingredient_images WHERE ingredient_id=?').bind(id).run();return out({ok:true});
   }
+  // Lightweight notification check: all pending IDs, no customer details or historic events.
+  if(p==='/api/admin/pending-orders'&&m==='GET'){
+    const rows=(await env.DB.prepare("SELECT public_id AS id FROM orders WHERE status='pending' ORDER BY public_id").all()).results;
+    return out({orders:rows,total:rows.length});
+  }
   if(p==='/api/admin/orders'&&m==='GET'){
     await ensureCommunicationSchema(env.DB);
     const date=url.searchParams.get('date')||localParts().date,filter=url.searchParams.get('filter')||'all',search=text(url.searchParams.get('q')||'',80);
@@ -532,7 +537,9 @@ async function api(req,env){if(!env.DB)return fail('Database non collegato',503)
     if(filter==='unpaid_delivered'){where+=' AND '+UNPAID_DELIVERED_SQL;}else if(filter!=='all'){where+=' AND status=?';values.push(filter);}const meal=url.searchParams.get('meal');if(meal==='lunch')where+=" AND pickup_time<'16:00'";else if(meal==='dinner')where+=" AND pickup_time>='16:00'";
     if(search){where+=" AND (customer_name LIKE ? OR phone LIKE ? OR public_id LIKE ? OR delivery_address_json LIKE ?)";values.push(...Array(4).fill('%'+search.replace(/[%_]/g,'')+'%'));}
     const count=await env.DB.prepare('SELECT COUNT(*) AS n FROM orders'+where).bind(...values).first();
-    const rows=(await env.DB.prepare('SELECT orders.*, (SELECT cm.last_confirmed_at FROM order_communications cm WHERE cm.order_id=orders.public_id) AS customer_notified_at, EXISTS(SELECT 1 FROM order_events e WHERE e.order_id=orders.public_id AND e.event_type IN (\'order_edited\',\'rescheduled\',\'delivery_route_set\') AND ((SELECT cm.last_confirmed_at FROM order_communications cm WHERE cm.order_id=orders.public_id) IS NULL OR e.created_at > (SELECT cm.last_confirmed_at FROM order_communications cm WHERE cm.order_id=orders.public_id))) AS needs_customer_notice FROM orders'+where+" ORDER BY CASE WHEN status='pending' THEN 0 WHEN status IN ('accepted','preparing','ready') THEN 1 ELSE 2 END,pickup_date DESC,pickup_time ASC,created_at ASC LIMIT ? OFFSET ?").bind(...values,pageSize,(page-1)*pageSize).all()).results;
+    // Select the requested page first; enrich only those rows with communication history.
+    const sort="CASE WHEN status='pending' THEN 0 WHEN status IN ('accepted','preparing','ready') THEN 1 ELSE 2 END,pickup_date DESC,pickup_time ASC,created_at ASC,id ASC";
+    const rows=(await env.DB.prepare(`WITH page AS (SELECT * FROM orders${where} ORDER BY ${sort} LIMIT ? OFFSET ?) SELECT page.*,cm.last_confirmed_at AS customer_notified_at,EXISTS(SELECT 1 FROM order_events e WHERE e.order_id=page.public_id AND e.event_type IN ('order_edited','rescheduled','delivery_route_set') AND (cm.last_confirmed_at IS NULL OR e.created_at>cm.last_confirmed_at)) AS needs_customer_notice FROM page LEFT JOIN order_communications cm ON cm.order_id=page.public_id ORDER BY ${sort}`).bind(...values,pageSize,(page-1)*pageSize).all()).results;
     return out({orders:rows.map(x=>orderView(x,true)),page,page_size:pageSize,total:Number(count.n||0),pages:Math.max(1,Math.ceil(Number(count.n||0)/pageSize))});
   }
 

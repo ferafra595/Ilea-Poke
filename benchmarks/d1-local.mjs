@@ -1,0 +1,27 @@
+import {readFileSync} from 'node:fs';
+import assert from 'node:assert/strict';
+import * as runtime from 'miniflare';
+const opts={workers:[{name:'fixture',compatibilityDate:'2025-12-01',modules:true,script:'export default {fetch(){return new Response("OK")}}',d1Databases:{DB:'fixture-local-only'}}]};
+const mf=new runtime.Miniflare(runtime.convertV4MiniflareOptions?runtime.convertV4MiniflareOptions(opts):opts);
+const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8');
+async function sqlFile(db,path){const statements=read(path).replace(/^\s*--.*$/gm,'').split(';').map(s=>s.trim()).filter(Boolean);for(const s of statements)await db.prepare(s).run();}
+const sort="CASE WHEN status='pending' THEN 0 WHEN status IN ('accepted','preparing','ready') THEN 1 ELSE 2 END,pickup_date DESC,pickup_time ASC,created_at ASC,id ASC";
+const oldPage=where=>`SELECT orders.*, (SELECT cm.last_confirmed_at FROM order_communications cm WHERE cm.order_id=orders.public_id) AS customer_notified_at, EXISTS(SELECT 1 FROM order_events e WHERE e.order_id=orders.public_id AND e.event_type IN ('order_edited','rescheduled','delivery_route_set') AND ((SELECT cm.last_confirmed_at FROM order_communications cm WHERE cm.order_id=orders.public_id) IS NULL OR e.created_at > (SELECT cm.last_confirmed_at FROM order_communications cm WHERE cm.order_id=orders.public_id))) AS needs_customer_notice FROM orders WHERE ${where} ORDER BY ${sort} LIMIT 50 OFFSET 0`;
+const newPage=where=>`WITH page AS (SELECT * FROM orders WHERE ${where} ORDER BY ${sort} LIMIT 50 OFFSET 0) SELECT page.*,cm.last_confirmed_at AS customer_notified_at,EXISTS(SELECT 1 FROM order_events e WHERE e.order_id=page.public_id AND e.event_type IN ('order_edited','rescheduled','delivery_route_set') AND (cm.last_confirmed_at IS NULL OR e.created_at>cm.last_confirmed_at)) AS needs_customer_notice FROM page LEFT JOIN order_communications cm ON cm.order_id=page.public_id ORDER BY ${sort}`;
+const oldAlert="SELECT DISTINCT o.public_id,o.customer_name FROM order_events e JOIN orders o ON o.public_id=e.order_id LEFT JOIN order_communications cm ON cm.order_id=o.public_id WHERE e.event_type IN ('order_edited','rescheduled','delivery_route_set') AND o.status IN ('pending','accepted','preparing','ready') AND (cm.last_confirmed_at IS NULL OR e.created_at>cm.last_confirmed_at) ORDER BY o.public_id LIMIT 100";
+const newAlert="SELECT o.public_id,o.customer_name FROM orders o LEFT JOIN order_communications cm ON cm.order_id=o.public_id WHERE o.status IN ('pending','accepted','preparing','ready') AND EXISTS(SELECT 1 FROM order_events e WHERE e.order_id=o.public_id AND e.event_type IN ('order_edited','rescheduled','delivery_route_set') AND (cm.last_confirmed_at IS NULL OR e.created_at>cm.last_confirmed_at)) ORDER BY o.public_id LIMIT 100";
+async function measure(db,sqls){let reads=0,rows=[];for(const sql of sqls){const result=await db.prepare(sql).all();assert.equal(result.success,true);assert.ok(Number.isInteger(result.meta.rows_read));reads+=result.meta.rows_read;rows.push(result.results);}return {reads,rows};}
+try{
+ const db=await mf.getD1Database('DB','fixture');
+ for(const name of ['schema.sql','update-v2.sql','update-v4.sql','update-v7.sql','update-v10.sql','update-v11.sql','update-v14-codice-cliente.sql'])await sqlFile(db,name);
+ await db.prepare('CREATE TABLE order_communications(order_id TEXT PRIMARY KEY,last_confirmed_at TEXT NOT NULL)').run();
+ await db.prepare(`WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<2000) INSERT INTO orders(public_id,public_token,customer_name,phone,pickup_date,pickup_time,status,items_json,total_cents,created_at,payment_status) SELECT printf('TEST-%04d',i),printf('token-%04d',i),'Demo '||i,'0000000000',CASE WHEN i%2 THEN '2026-12-29' ELSE '2026-12-28' END,CASE WHEN i%3 THEN '19:00' ELSE '12:00' END,CASE WHEN i<=12 THEN 'pending' WHEN i<=22 THEN 'accepted' ELSE 'completed' END,'[]',1200,printf('2026-12-27T10:%02d:%02d.000Z',i%60,(i/60)%60),CASE WHEN i%7 THEN 'paid' ELSE 'unpaid' END FROM seq`).run();
+ for(const [type,stamp] of [['created','2026-12-27T10:00:00.000Z'],['order_edited','2026-12-28T11:00:00.000Z'],['rescheduled','2026-12-28T12:00:00.000Z']])await db.prepare('INSERT INTO order_events(order_id,event_type,created_at) SELECT public_id,?,? FROM orders').bind(type,stamp).run();
+ await db.prepare("INSERT INTO order_communications SELECT public_id,'2026-12-28T11:30:00.000Z' FROM orders WHERE id%3=0").run();
+ const before={pending:await measure(db,["SELECT COUNT(*) AS n FROM orders WHERE status='pending'",oldPage("status='pending'")]),alert:await measure(db,[oldAlert]),archive:await measure(db,["SELECT COUNT(*) AS n FROM orders WHERE 1=1",oldPage('1=1')])};
+ await sqlFile(db,'update-d1-read-optimization.sql');
+ const after={pending:await measure(db,["SELECT public_id AS id FROM orders WHERE status='pending' ORDER BY public_id"]),alert:await measure(db,[newAlert]),archive:await measure(db,["SELECT COUNT(*) AS n FROM orders WHERE 1=1",newPage('1=1')])};
+ assert.equal(before.pending.rows[0][0].n,after.pending.rows[0].length);assert.deepEqual(before.pending.rows[1].map(o=>o.public_id).sort(),after.pending.rows[0].map(o=>o.id).sort());
+ for(const key of ['alert','archive'])assert.deepEqual(before[key].rows,after[key].rows);
+ for(const key of Object.keys(before)){const b=before[key].reads,a=after[key].reads;console.log(`${key}: ${b} → ${a} righe lette (${((1-a/b)*100).toFixed(1)}% riduzione)`);}
+}finally{await mf.dispose();}
